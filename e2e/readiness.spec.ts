@@ -1064,8 +1064,8 @@ test('disabled optional routes return to dashboard and unknown routes show a not
 test('settings presents release information and manual update check', async ({ page }) => {
   await installSyntheticBackend(page)
   await page.goto('/settings?section=updates')
-  await expect(page.getByRole('heading', { name: 'App updates' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Check for updates' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'App Version & Updates' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Check for Updates' })).toBeVisible()
   await expect(page.getByText(new RegExp(`Latest release .*${currentRelease.version.replaceAll('.', '\\.')}`))).toBeVisible()
   await expect(page.getByRole('button', { name: 'View detailed summary' })).toBeVisible()
 })
@@ -1288,7 +1288,7 @@ test('dated opening balance submission stays inside the synthetic backend', asyn
   const submittedAccounts: Array<Record<string, unknown>> = []
   const submittedAuthorization: string[] = []
 
-  await page.route(`${backendOrigin}/rest/v1/accounts`, async route => {
+  await page.route(`${backendOrigin}/rest/v1/accounts**`, async route => {
     const request = route.request()
     if (request.method().toUpperCase() !== 'POST') {
       await fulfillJson(route, [{ id: syntheticAccountId, owner_id: syntheticUserId, name: 'Synthetic primary bank', type: 'bank', credit_limit: null, opening_balance: 20_000, opening_date: '2026-01-01' }])
@@ -1343,6 +1343,40 @@ test('dated opening balance submission stays inside the synthetic backend', asyn
   expect(evidence.unexpectedOrigins).toEqual([])
   expect(evidence.blockedBrowserExtensionOrigins.every(origin => /\.kis\.v2\.scr\.kaspersky-labs\.com$/i.test(new URL(origin).hostname))).toBe(true)
   expect(evidence.unexpectedRpcs).toEqual([])
+})
+
+test('account editor exposes full safe details and deduction action selects the intended account', async ({ page }) => {
+  await installSyntheticBackend(page)
+  const profileUpdates: Array<Record<string, unknown>> = []
+  await page.route(`${backendOrigin}/rest/v1/rpc/update_account_profile_and_adjustment`, async route => {
+    profileUpdates.push(route.request().postDataJSON() as Record<string, unknown>)
+    await route.fulfill({ status: 200, contentType: 'application/json', body: 'null' })
+  })
+
+  await page.goto('/accounts')
+  await page.getByRole('button', { name: 'Edit Synthetic primary bank' }).click()
+  const editor = page.getByRole('dialog', { name: 'Edit account' })
+  await expect(editor.getByLabel('Account name')).toHaveValue('Synthetic primary bank')
+  await expect(editor.getByLabel('Account type')).toBeDisabled()
+  await expect(editor.getByLabel('Institution')).toBeVisible()
+  await editor.getByLabel('Institution').fill('Synthetic Bank')
+  await editor.getByLabel('Last 4 digits (optional)').fill('4271')
+  await editor.getByLabel('Current balance adjustment').fill('-500')
+  await editor.getByRole('button', { name: 'Save account' }).click()
+
+  await expect.poll(() => profileUpdates.length).toBe(1)
+  expect(profileUpdates[0]).toMatchObject({
+    p_account_id: syntheticAccountId,
+    p_institution: 'Synthetic Bank',
+    p_last_four: '4271',
+    p_adjustment: -500,
+  })
+
+  await page.getByRole('button', { name: 'Record deduction / fee' }).first().click()
+  const transaction = page.locator('.app-transaction-modal')
+  await expect(transaction.getByRole('heading', { name: 'New Transaction' })).toBeVisible()
+  await expect(transaction.getByRole('combobox').first()).toHaveValue(syntheticAccountId)
+  await transaction.getByRole('button', { name: 'Close transaction' }).click()
 })
 
 test('light-theme account and recurring modals keep helper copy legible', async ({ page }) => {

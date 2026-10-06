@@ -13,7 +13,6 @@
   </defs>
 
   <!-- Clean Canvas Background -->
-  <rect width="100%" height="100%" fill="#F8F9FA" rx="24" />
 
   <!-- Flawless Continuous Curve Logo Mark -->
   <g transform="translate(200, 50)" filter="url(#shadow)">

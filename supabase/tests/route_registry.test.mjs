@@ -10,8 +10,8 @@ import {
   SETTINGS_GROUPS,
 } from '../../src/lib/routeRegistry.ts'
 
-test('the registry contains 16 protected pages and the standalone public auth page', () => {
-  assert.equal(ROUTE_REGISTRY.length, 16)
+test('the registry contains 16 protected modules plus 2 dynamic utility routes and the standalone public auth page', () => {
+  assert.equal(ROUTE_REGISTRY.length, 18)
   assert.equal(new Set(ROUTE_REGISTRY.map(route => route.path)).size, ROUTE_REGISTRY.length)
   assert.equal(AUTH_ROUTE.path, '/auth')
   assert.deepEqual(new Set(ROUTE_REGISTRY.map(route => route.settingsGroup)), new Set(SETTINGS_GROUPS))
@@ -73,6 +73,8 @@ test('the requested routes keep their canonical groups, defaults, and screen loa
     '/shopping-lists': ['Tools & Lifestyle Utilities', 'settings'],
     '/settings': ['Core Operations & Daily Flow', 'navbar'],
     '/notifications': ['Core Operations & Daily Flow', 'settings'],
+    '/accounts/:id': ['Vaults, Directory & Sync', 'settings'],
+    '/customers/:id': ['Vaults, Directory & Sync', 'settings'],
   }
 
   for (const [path, [group, placement]] of Object.entries(expected)) {
@@ -84,7 +86,7 @@ test('the requested routes keep their canonical groups, defaults, and screen loa
   }
 
   assert.equal(ROUTE_REGISTRY.find(route => route.path === '/notifications')?.utility, true)
-  assert.equal(ROUTE_REGISTRY.length, 16)
+  assert.equal(ROUTE_REGISTRY.length, 18)
 })
 
 console.log('Passed 6 route registry and workspace grouping checks.')

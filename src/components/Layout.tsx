@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, CreditCard, Users, Settings, Bell, Wifi, WifiOff } from 'lucide-react'
+import { Plus, CreditCard, Users, Settings, Bell, Wifi, WifiOff, Search } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import type { TransactionDraft } from './TransactionModal'
 import { useOptionalFeatures } from '../lib/optionalFeatures'
@@ -14,6 +14,7 @@ import { useWorkspaceLayout } from '../lib/workspaceLayout'
 import { WorkspaceLayoutContext } from '../lib/workspaceLayoutContext'
 import { DashboardInsightsContext, useDashboardInsights } from '../lib/dashboardInsights'
 import SettingsPageShell from './SettingsPageShell'
+import CommandPalette from './CommandPalette'
 
 // Entry forms are used only after an explicit add action; keep their code out of
 // every page's initial mobile bundle.
@@ -38,6 +39,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [isSplitModalOpen, setIsSplitModalOpen] = useState(false)
   const [sharedFile, setSharedFile] = useState<File | null>(null)
   const [isAboutOpen, setIsAboutOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [creatorMotionEnabled, setCreatorMotionEnabled] = useState(false)
   const [transactionDraft, setTransactionDraft] = useState<TransactionDraft | null>(null)
   const modalHistoryRef = React.useRef(false)
@@ -116,8 +118,24 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       setIsTxModalOpen(true)
     }
     window.addEventListener('rr:transaction-draft', openDraft)
-    return () => window.removeEventListener('rr:transaction-draft', openDraft)
-  }, [])
+    const widgetAction = new URLSearchParams(location.search).get('widgetAction')
+    let widgetTimer = 0
+    if (widgetAction === 'expense' && location.pathname === '/') {
+      widgetTimer = window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('rr:transaction-draft', { detail: { type: 'expense' } }))
+        navigate('/', { replace: true, state: location.state })
+      }, 300)
+    } else if (widgetAction === 'split' && location.pathname === '/') {
+      widgetTimer = window.setTimeout(() => {
+        setIsSplitModalOpen(true)
+        navigate('/', { replace: true, state: location.state })
+      }, 300)
+    }
+    return () => {
+      window.removeEventListener('rr:transaction-draft', openDraft)
+      if (widgetTimer) window.clearTimeout(widgetTimer)
+    }
+  }, [location.pathname, location.search, location.state, navigate])
 
   useEffect(() => {
     const modalOpen = isTxModalOpen || isDebtModalOpen || isSplitModalOpen
@@ -145,6 +163,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   }, [isTxModalOpen, isDebtModalOpen, isSplitModalOpen])
 
   useEffect(() => { setIsFabOpen(false) }, [location.pathname])
+
+  useEffect(() => {
+    const onKeys = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setSearchOpen(true) }
+    }
+    const onQuickAction = (event: Event) => {
+      const action = (event as CustomEvent<string>).detail
+      if (action === 'debt') openDebt()
+      if (action === 'transaction') openTransaction()
+    }
+    window.addEventListener('keydown', onKeys)
+    window.addEventListener('rr:open-quick-action', onQuickAction)
+    return () => { window.removeEventListener('keydown', onKeys); window.removeEventListener('rr:open-quick-action', onQuickAction) }
+  }, [])
 
   useEffect(() => {
     const checkSharedFiles = async () => {
@@ -179,6 +211,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           {navbarRoutes.map(route => <Link key={route.path} to={route.path} onPointerEnter={() => prefetchRoute(route.path)} onFocus={() => prefetchRoute(route.path)} aria-label={route.title} title={route.title} aria-current={location.pathname === route.path ? 'page' : undefined} {...liquidGlassItemProps(route.path, location.pathname === route.path, 'gap-1.5 px-2 lg:gap-2 lg:px-3')}><route.icon className="h-4 w-4" /><span className="hidden font-medium text-[13px] lg:inline">{route.title}</span>{route.path === '/offline' && pendingCount > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-slate-950">{pendingCount > 99 ? '99+' : pendingCount}</span>}</Link>)}
           <Link to="/settings" aria-current={location.pathname === '/settings' ? 'page' : undefined} {...liquidGlassItemProps('settings', activeNavigationKey === 'settings', 'gap-1.5 px-2 lg:gap-2 lg:px-3')}><Settings className="h-4 w-4" /><span className="hidden font-medium text-[13px] lg:inline">Settings</span></Link>
         </LiquidGlassSwitcher>
+        <button type="button" onClick={() => setSearchOpen(true)} aria-label="Search RR Capital" title="Search (Ctrl+K)" className="app-header-icon"><Search className="h-5 w-5" /></button>
         {(notificationSummary.offline.pendingCount > 0 || notificationSummary.offline.failedCount > 0 || !notificationSummary.offline.isOnline) && <Link to="/offline" className="hidden items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--app-panel)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--muted)] xl:inline-flex" aria-label={`Offline status: ${notificationSummary.offline.pendingCount} pending, ${notificationSummary.offline.failedCount} failed`} title="Offline sync status">
           {notificationSummary.offline.isOnline ? <Wifi className="h-3.5 w-3.5 text-emerald-500" /> : <WifiOff className="h-3.5 w-3.5 text-amber-500" />}
           <span>{notificationSummary.offline.failedCount ? `${notificationSummary.offline.failedCount} failed` : `${notificationSummary.offline.pendingCount} syncing`}</span>
@@ -203,12 +236,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <div className="app-mobile-context sticky inset-x-0 top-0 z-30 flex h-14 items-center justify-between border-b px-4 md:hidden">
         <button type="button" onClick={openAbout} className="flex min-w-0 items-center gap-2 text-left" aria-label="About RR Capital and its creator"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#f8f9fa]"><img src="/rr-favicon.svg" alt="" className="h-6 w-6" /></span><span className="truncate text-sm font-semibold">RR Capital</span></button>
         <div className="flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => setSearchOpen(true)} aria-label="Search RR Capital" className="app-header-icon"><Search className="h-5 w-5" /></button>
           <Link to="/notifications" aria-label={unreadCount ? `Notifications and approvals, ${unreadCount} unread` : 'Notifications and approvals'} aria-current={location.pathname === '/notifications' ? 'page' : undefined} className={`app-header-icon ${location.pathname === '/notifications' ? 'is-active' : ''}`}><Bell className="h-5 w-5" />{unreadCount > 0 && <span className="app-header-icon__badge">{unreadCount > 99 ? '99+' : unreadCount}</span>}</Link>
           {(notificationSummary.offline.pendingCount > 0 || notificationSummary.offline.failedCount > 0 || !notificationSummary.offline.isOnline) && <Link to="/offline" className="grid h-10 w-10 place-items-center rounded-full border border-[var(--line)] bg-[var(--app-panel)] text-[var(--muted)]" aria-label={`Offline status: ${notificationSummary.offline.pendingCount} pending, ${notificationSummary.offline.failedCount} failed`} title="Offline sync status">{notificationSummary.offline.isOnline ? <Wifi className="h-4 w-4 text-emerald-500" /> : <WifiOff className="h-4 w-4 text-amber-500" />}</Link>}
           <Link to="/settings" aria-label="Settings" aria-current={settingsIsActive ? 'page' : undefined} className={`app-header-icon ${settingsIsActive ? 'is-active' : ''}`}><Settings className="h-5 w-5" /></Link>
         </div>
       </div>
       <CreatorProfileDialog isOpen={isAboutOpen} onClose={closeAbout} motionEnabled={creatorMotionEnabled} onRequestMotion={requestCreatorMotion} />
+      <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
       {routeNotice && <div role="status" className="fixed left-1/2 top-[4.5rem] z-[70] -translate-x-1/2 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 py-2 text-sm text-[var(--ink)] shadow-lg">{routeNotice}</div>}
 
       <main className="app-main relative z-0 min-h-screen pb-[calc(96px+env(safe-area-inset-bottom,0px))] md:pb-0">

@@ -52,6 +52,8 @@ export const ROUTE_REGISTRY: RouteDefinition[] = [
   { path: '/calculators', title: 'Calculators', icon: Calculator, settingsGroup: SETTINGS_GROUPS[4], defaultPlacement: 'settings', optionalFeature: 'calculators', slots: ['Chitti Auction Bid and Loan EMI Arbitrage Simulator', 'Prepayment and Compounding Schedule Output'] },
   { path: '/shopping-lists', title: 'Shopping lists', icon: ShoppingBasket, settingsGroup: SETTINGS_GROUPS[4], defaultPlacement: 'settings', optionalFeature: 'shopping_lists', slots: ['Pre-Purchase Checklists and Estimated Cart Total', 'Safe-Leftover Impact and Convert-to-Ledger Preview'] },
   { path: '/notifications', title: 'Notifications', icon: Bell, settingsGroup: SETTINGS_GROUPS[0], defaultPlacement: 'settings', utility: true, slots: ['Pending approvals and confirmations', 'Actionable operational alerts'] },
+  { path: '/accounts/:id', title: 'Account details', icon: Wallet, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', utility: true, slots: [] },
+  { path: '/customers/:id', title: 'Customer profile', icon: Users, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', utility: true, slots: [] },
   { path: '/settings', title: 'Settings', icon: Settings, settingsGroup: SETTINGS_GROUPS[0], defaultPlacement: 'navbar', slots: [] },
 ]
 
@@ -81,6 +83,8 @@ export const ROUTE_COMPONENT_LOADERS: Record<string, () => Promise<{ default: Co
   '/shopping-lists': () => import('../screens/ShoppingLists'),
   '/settings': () => import('../screens/Settings'),
   '/notifications': () => import('../screens/Notifications'),
+  '/accounts/:id': () => import('../screens/AccountDetail'),
+  '/customers/:id': () => import('../screens/Customer360'),
 }
 
 export function findRoute(path: string) {

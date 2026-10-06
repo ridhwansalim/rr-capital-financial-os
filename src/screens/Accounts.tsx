@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { Wallet, Landmark, CreditCard, Plus, IndianRupee, Loader2, Pencil } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Wallet, Landmark, CreditCard, Plus, IndianRupee, Loader2, Pencil, Users, Check, ReceiptText } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import AddAccountModal from '../components/AddAccountModal'
 import EditAccountModal from '../components/EditAccountModal' // <-- New Import
@@ -8,6 +8,8 @@ import AccountHealthControls from '../components/AccountHealthControls'
 import { useOptionalFeatures } from '../lib/optionalFeatures'
 import type { AccountHealthSetting } from '../lib/accountHealth'
 import PageHeader from '../components/PageHeader'
+import TransactionModal, { type TransactionDraft } from '../components/TransactionModal'
+import { sharedCreditAvailable } from '../lib/accountRelations'
 
 interface Account {
   id: string
@@ -15,13 +17,30 @@ interface Account {
   type: 'bank' | 'cash' | 'credit_card' | 'pay_later' | string
   balance: number
   credit_limit: number
+  owner_id?: string
+  institution?: string | null
+  card_network?: string | null
+  credit_limit_group_id?: string | null
+  opening_balance?: number
+  opening_date?: string
+  statement_day?: number | null
+  due_day?: number | null
+  notes?: string | null
+  last_four?: string | null
 }
+type AccountMember = { id: string; account_id: string; profile_id: string; invited_by: string; status: string }
+type CreditPool = { id: string; name: string; credit_limit: number }
 
 export default function Accounts() {
   const [searchParams] = useSearchParams()
   const [accounts, setAccounts] = useState<Account[]>([])
   const [healthSettings, setHealthSettings] = useState<Record<string, AccountHealthSetting>>({})
+  const [members, setMembers] = useState<AccountMember[]>([])
+  const [pendingInvites, setPendingInvites] = useState<AccountMember[]>([])
+  const [currentOwnerId, setCurrentOwnerId] = useState('')
+  const [creditPools, setCreditPools] = useState<CreditPool[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [expenseDraft, setExpenseDraft] = useState<TransactionDraft | null>(null)
   const { flags } = useOptionalFeatures()
   
   // Modals state
@@ -33,15 +52,23 @@ export default function Accounts() {
     try {
       // Fetch the account list, current balances and optional health settings in
       // parallel. Previously each extra summary waited for the preceding request.
-      const [accountResult, balanceResult, healthResult] = await Promise.all([
-        supabase.from('accounts').select('id, name, type, credit_limit').order('name'),
+      const [{ data: { user } }, accountResult, balanceResult, healthResult, memberResult, poolResult] = await Promise.all([
+        supabase.auth.getUser(),
+        supabase.from('accounts').select('id, owner_id, name, type, credit_limit, institution, card_network, credit_limit_group_id, opening_balance, opening_date, statement_day, due_day, notes, last_four').order('name'),
         supabase.from('account_balances').select('id, balance'),
         flags.account_health
           ? supabase.from('account_health_settings').select('account_id, minimum_balance, statement_day, due_day, show_notices')
           : Promise.resolve({ data: null, error: null }),
+        supabase.from('account_members').select('id,account_id,profile_id,invited_by,status'),
+        supabase.from('shared_credit_limit_groups').select('id,name,credit_limit'),
       ])
+      const incoming = user ? await supabase.from('account_members').select('id,account_id,profile_id,invited_by,status').eq('profile_id', user.id).eq('status','PENDING') : { data: [] }
+      setPendingInvites((incoming.data || []) as AccountMember[])
+      setMembers((memberResult.data || []) as AccountMember[])
+      setCreditPools((poolResult.data || []) as CreditPool[])
 
       const { data: accData, error: accError } = accountResult
+      setCurrentOwnerId(user?.id || '')
       if (accError) throw accError
       if (!accData || accData.length === 0) {
         setAccounts([])
@@ -83,6 +110,12 @@ export default function Accounts() {
   }, [fetchAccounts])
 
   useEffect(() => {
+    const refresh = () => { void fetchAccounts() }
+    window.addEventListener('rr:financial-data-changed', refresh)
+    return () => window.removeEventListener('rr:financial-data-changed', refresh)
+  }, [fetchAccounts])
+
+  useEffect(() => {
     const focusId = searchParams.get('focus')
     if (!focusId || isLoading) return
     const frame = window.requestAnimationFrame(() => {
@@ -99,6 +132,22 @@ export default function Accounts() {
 
   const totalLiquid = liquidAccounts.reduce((sum, acc) => sum + Number(acc.balance), 0)
   const totalDebt = creditAccounts.reduce((sum, acc) => sum + Math.abs(Number(acc.balance)), 0)
+  const acceptInvite = async (invite: AccountMember) => {
+    const { error } = await supabase.rpc('accept_account_invite', { p_account_member_id: invite.id })
+    if (error) { console.error('Could not accept account invitation'); return }
+    window.dispatchEvent(new Event('rr:financial-data-changed'))
+    void fetchAccounts()
+  }
+  const accountJoint = (accountId: string) => members.some(member => member.account_id === accountId && member.status === 'ACCEPTED')
+  const poolStats = (account: Account) => {
+    if (!account.credit_limit_group_id) return { limit: Number(account.credit_limit || 0), available: Number(account.credit_limit || 0) - Math.max(0, -Number(account.balance)), utilization: Number(account.credit_limit || 0) > 0 ? Math.max(0, -Number(account.balance)) / Number(account.credit_limit) * 100 : 0, poolName: null as string | null }
+    const pool = creditPools.find(item => item.id === account.credit_limit_group_id)
+    const memberRows = accounts.filter(item => item.credit_limit_group_id === account.credit_limit_group_id)
+    const limit = Number(pool?.credit_limit || account.credit_limit || 0)
+    const used = memberRows.reduce((total, item) => total + Math.max(0, -Number(item.balance)), 0)
+    return { limit, available: sharedCreditAvailable(limit, memberRows.map(item => Number(item.balance))), utilization: limit > 0 ? Math.min(100, used / limit * 100) : 0, poolName: pool?.name || 'Shared credit pool' }
+  }
+  const openDeduction = (account: Account) => setExpenseDraft({ type: 'expense', amount: '', feeAmount: '0', description: `Bank fee / interest · ${account.name}`, selectedAccount: account.id, targetAccount: '' })
 
   return (
     <div className="page-shell w-full max-w-5xl mx-auto animate-in fade-in duration-300 pb-32">
@@ -116,6 +165,7 @@ export default function Accounts() {
         </div>
       ) : (
         <div className="space-y-10">
+          {pendingInvites.length > 0 && <section className="surface-panel rounded-2xl border border-[var(--brand-primary)]/30 p-4"><h2 className="mb-3 flex items-center gap-2 font-bold"><Users className="h-4 w-4 text-[var(--brand-primary)]" />Joint account invitations</h2><div className="space-y-2">{pendingInvites.map(invite => <div key={invite.id} className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface)]/60 p-3"><div><p className="text-sm font-semibold">Shared account invitation</p><p className="text-xs text-[var(--muted)]">Account reference · {invite.account_id.slice(0, 8)}</p></div><button type="button" onClick={() => void acceptInvite(invite)} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-3 py-2 text-xs font-bold text-white"><Check className="h-3.5 w-3.5" />Accept</button></div>)}</div></section>}
           
           {/* LIQUID ASSETS */}
           <section>
@@ -139,24 +189,26 @@ export default function Accounts() {
                         {acc.type === 'cash' ? 'Cash in Hand' : acc.type === 'pay_later' ? 'Pay Later' : acc.type.replace('_', ' ')}
                       </span>
                       {/* NEW EDIT BUTTON */}
-                      <button 
+                      {acc.owner_id === currentOwnerId && <button
                         onClick={() => setEditingAccount(acc)}
                         aria-label={`Edit ${acc.name}`}
                         title={`Edit ${acc.name}`}
                         className="p-2 text-slate-500 hover:text-white hover:bg-white/10 rounded-md transition-all sm:opacity-0 sm:group-hover:opacity-100"
                       >
                         <Pencil className="w-4 h-4" />
-                      </button>
+                      </button>}
                     </div>
                   </div>
                   
-                  <h3 className="text-slate-300 font-medium mb-1">{acc.name}</h3>
+                  <h3 className="mb-1 font-medium text-slate-300"><Link to={`/accounts/${acc.id}`} className="hover:text-[var(--brand-primary)]">{acc.name}</Link>{accountJoint(acc.id) && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-[var(--brand-primary)]/12 px-2 py-0.5 text-[9px] font-bold uppercase text-[var(--brand-primary)]"><Users className="h-3 w-3" />Joint</span>}</h3>
+              {(acc.institution || acc.card_network || acc.last_four) && <p className="mb-2 text-xs text-[var(--muted)]">{[acc.institution,acc.card_network,acc.last_four ? `••${acc.last_four}` : null].filter(Boolean).join(' · ')}</p>}
                   <div className="flex items-center text-2xl font-black">
                     <IndianRupee className="w-5 h-5 text-white/50 mr-1" />
                     <span className={Number(acc.balance) < 0 ? 'text-rose-400' : 'text-emerald-400'}>
                       {Number(acc.balance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                     </span>
                   </div>
+                  <button type="button" onClick={() => openDeduction(acc)} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-xs font-semibold text-[var(--muted)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"><ReceiptText className="h-3.5 w-3.5" />Record deduction / fee</button>
                   {flags.account_health && <AccountHealthControls accountId={acc.id} accountType={acc.type} balance={Number(acc.balance)} setting={healthSettings[acc.id]} onSaved={() => void fetchAccounts()} />}
                 </div>
               ))}
@@ -175,10 +227,11 @@ export default function Accounts() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {creditAccounts.map(acc => {
-                const limit = Number(acc.credit_limit) || 1
+                const stats = poolStats(acc)
+                const limit = stats.limit || 1
                 const debt = Math.abs(Number(acc.balance))
-                const available = Math.max(0, limit - debt)
-                const utilization = Math.min(100, (debt / limit) * 100)
+                const available = stats.available
+                const utilization = stats.utilization
                 
                 let barColor = 'bg-emerald-500'
                 if (utilization > 50) barColor = 'bg-amber-500'
@@ -194,17 +247,17 @@ export default function Accounts() {
                           <div className="p-2 rounded-lg bg-rose-500/20 border border-rose-500/20">
                             <CreditCard className="w-5 h-5 text-rose-400" />
                           </div>
-                          <h3 className="text-slate-200 font-bold text-lg">{acc.name}</h3>
+                          <div><h3 className="font-bold text-slate-200 text-lg"><Link to={`/accounts/${acc.id}`} className="hover:text-[var(--brand-primary)]">{acc.name}</Link></h3>{accountJoint(acc.id) && <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-[var(--brand-primary)]"><Users className="h-3 w-3" />Joint</span>}</div>
                         </div>
                         {/* NEW EDIT BUTTON */}
-                        <button 
+                        {acc.owner_id === currentOwnerId && <button
                           onClick={() => setEditingAccount(acc)}
                           aria-label={`Edit ${acc.name}`}
                           title={`Edit ${acc.name}`}
                           className="p-2 text-slate-500 hover:text-white hover:bg-white/10 rounded-lg transition-all sm:opacity-0 sm:group-hover:opacity-100 z-20"
                         >
                           <Pencil className="w-4 h-4" />
-                        </button>
+                        </button>}
                       </div>
 
                       <div className="grid grid-cols-2 gap-4 mb-4">
@@ -216,11 +269,14 @@ export default function Accounts() {
                         </div>
                         <div className="text-right">
                           <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">Available</p>
-                          <p className="text-xl font-black text-emerald-400">
+                          <p className={`text-xl font-black ${available < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
                             ₹{available.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </p>
                         </div>
                       </div>
+                      {stats.poolName && <p className="mt-2 text-[10px] font-semibold text-[var(--brand-primary)]">Shared Limit · {stats.poolName}</p>}
+                      <p className="mt-1 text-[10px] text-slate-400">Individual card spend: ₹{debt.toLocaleString('en-IN',{minimumFractionDigits:2})}</p>
+                      <button type="button" onClick={() => openDeduction(acc)} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-slate-400 hover:text-[var(--brand-primary)]"><ReceiptText className="h-3.5 w-3.5" />Record fee / interest</button>
 
                       <div className="space-y-1.5 mt-4">
                         <div className="flex justify-between text-xs text-slate-400 font-medium">
@@ -256,6 +312,7 @@ export default function Accounts() {
         onSuccess={() => { setEditingAccount(null); fetchAccounts(); }}
         account={editingAccount}
       />
+      <TransactionModal isOpen={!!expenseDraft} onClose={() => { setExpenseDraft(null); void fetchAccounts() }} initialDraft={expenseDraft} />
     </div>
   )
 }

@@ -178,7 +178,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
     try {
       if (!navigator.onLine) throw new Error('Offline')
       const [accResult, balResult, templateResult] = await Promise.all([
-        supabase.from('accounts').select('id, name, type, opening_date, credit_limit').eq('owner_id', ownerId).order('name'),
+        supabase.from('accounts').select('id, name, type, opening_date, credit_limit, credit_limit_group_id, owner_id').order('name'),
         supabase.from('account_balances').select('id, balance'),
         supabase.from('transaction_templates').select('id,name,transaction_type,amount,fee_amount,description,from_account_id,to_account_id').order('updated_at', { ascending: false })
       ])
@@ -397,6 +397,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
       }]).select().single()
 
       if (insertError) throw insertError
+      window.dispatchEvent(new Event('rr:financial-data-changed'))
       
       await fetchAccounts()
       
@@ -503,6 +504,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
         alert('Transaction saved on this device. It will sync when you reconnect.')
       }
 
+      window.dispatchEvent(new Event('rr:financial-data-changed'))
       handleClose(true)
       if (navigator.onLine && window.location.pathname === '/') window.location.reload()
 

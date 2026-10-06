@@ -1,8 +1,8 @@
 {
   "packageId": "com.rrcapital.finance",
-  "versionName": "2026.10.6",
-  "versionCode": 20261006,
+  "versionName": "2026.10.7",
+  "versionCode": 20261007,
   "apkUrl": "https://financial-os-orcin-ten.vercel.app/android/RR-Capital.apk",
-  "sha256": "7e8116afff7034129c03d1f3e88d0294c1fc194e478be3b03b327677de5fc3c2",
-  "releasedAt": "2026-10-05T04:49:48.773Z"
+  "sha256": "8c3c5ad16015b9df851a0dfc3d1ac22f4b56eda78de7afeaf9161d794bd97f2e",
+  "releasedAt": "2026-10-06T10:54:24.851Z"
 }

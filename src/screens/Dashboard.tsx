@@ -32,6 +32,7 @@ function DashboardEditorial() {
   const [monthExpenses, setMonthExpenses] = useState(0)
   
   const [accounts, setAccounts] = useState<any[]>([])
+  const [jointAccountIds, setJointAccountIds] = useState<Set<string>>(() => new Set())
   const [activeEmis, setActiveEmis] = useState<any[]>([])
   const [activeChittis, setActiveChittis] = useState<any[]>([])
   const [accountsLoaded, setAccountsLoaded] = useState(false)
@@ -99,6 +100,10 @@ function DashboardEditorial() {
           return { ...acc, balance }
         })
         setAccounts(merged)
+        if (merged.length) {
+          const membership = await supabase.from('account_members').select('account_id').in('account_id', merged.map(account => account.id)).eq('status', 'ACCEPTED')
+          if (!membership.error) setJointAccountIds(new Set((membership.data || []).map(row => row.account_id)))
+        }
         setLiquidCash(currentLiquid)
       } catch {
         console.warn('Could not assemble dashboard accounts')
@@ -295,7 +300,7 @@ function DashboardEditorial() {
   ]
   const compositionTotal = composition.reduce((sum, item) => sum + item.value, 0)
 
-  return <EditorialBoard {...{ navigate, insights: sharedInsights, netWorth: displayedNetWorth, liquidCash: displayedLiquidCash, upcomingOutflow: displayedUpcomingOutflow, nextMonthOutflow, emiOutflow, chittiOutflow, obligationBurden, monthIncome, monthExpenses, savingsRate, accounts, activeEmis, activeChittis, accountsLoaded, viewerId, recentTx, accountTab, setAccountTab, transactionTab, setTransactionTab, showMoreActivity, setShowMoreActivity, privacyMode, setPrivacyMode, rangeStart, rangeEnd, setRangeStart, setRangeEnd, cashFlowDays, cashFlowGranularity, selectedPeriod, maxFlowBar, safeToSpend, nextMonthSafeToSpend, nextMonthLabel, money, matchesQuickRange, setQuickRange, liquidAccounts, creditAccounts, visibleAccounts, composition, compositionTotal, filteredTransactions, shownTransactions }} />
+  return <EditorialBoard {...{ navigate, insights: sharedInsights, netWorth: displayedNetWorth, liquidCash: displayedLiquidCash, upcomingOutflow: displayedUpcomingOutflow, nextMonthOutflow, emiOutflow, chittiOutflow, obligationBurden, monthIncome, monthExpenses, savingsRate, accounts, jointAccountIds, activeEmis, activeChittis, accountsLoaded, viewerId, recentTx, accountTab, setAccountTab, transactionTab, setTransactionTab, showMoreActivity, setShowMoreActivity, privacyMode, setPrivacyMode, rangeStart, rangeEnd, setRangeStart, setRangeEnd, cashFlowDays, cashFlowGranularity, selectedPeriod, maxFlowBar, safeToSpend, nextMonthSafeToSpend, nextMonthLabel, money, matchesQuickRange, setQuickRange, liquidAccounts, creditAccounts, visibleAccounts, composition, compositionTotal, filteredTransactions, shownTransactions }} />
 
 }
 
@@ -427,7 +432,7 @@ function EditorialBoard(p: any) {
               diagnostic?.isCredit && diagnostic.showNotices && diagnostic.daysUntilDue != null ? <span key="due" className="rounded-full bg-rose-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-rose-600">Due in {diagnostic.daysUntilDue}d</span> : null,
               diagnostic?.isCredit && diagnostic.showNotices && diagnostic.daysUntilStatement != null ? <span key="stmt" className="rounded-full bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-sky-700">Stmt in {diagnostic.daysUntilStatement}d</span> : null,
             ].filter(Boolean)
-            return <Link to={href} key={acc.id} className="ed-account"><span className="ed-account-mark">{['bank','cash','wallet'].includes(acc.type) ? <Wallet className="h-4 w-4"/> : <CreditCard className="h-4 w-4"/>}</span><span className="min-w-0 flex-1"><b className="block truncate">{acc.name}</b><small>{accountKinds[acc.type] || (isChitti ? 'Active Chitti · monthly installment' : 'Account')}</small>{diagnostics.length > 0 && <span className="mt-1 flex flex-wrap gap-1">{diagnostics}</span>}</span><strong>{money(Number(acc.balance))}</strong></Link>
+            return <Link to={href} key={acc.id} className="ed-account"><span className="ed-account-mark">{['bank','cash','wallet'].includes(acc.type) ? <Wallet className="h-4 w-4"/> : <CreditCard className="h-4 w-4"/>}</span><span className="min-w-0 flex-1"><b className="block truncate">{acc.name}{p.jointAccountIds?.has(acc.id) && <span className="ml-1.5 rounded-full bg-[var(--brand-primary)]/12 px-1.5 py-0.5 text-[8px] font-bold uppercase text-[var(--brand-primary)]">Joint</span>}</b><small>{accountKinds[acc.type] || (isChitti ? 'Active Chitti · monthly installment' : 'Account')}</small>{diagnostics.length > 0 && <span className="mt-1 flex flex-wrap gap-1">{diagnostics}</span>}</span><strong className={Number(acc.balance) < 0 ? 'text-rose-500' : ''}>{money(Number(acc.balance))}</strong></Link>
           })}{accountViewRows.length===0 && <div className="py-6 text-center text-sm opacity-60">No entries in this view.</div>}</div>
         </section>
       </div>

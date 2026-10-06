@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 public final class TransactionParserShared {
     private static final Pattern CURRENCY_AMOUNT = Pattern.compile("(?i)(?:\\x{20B9}|INR|Rs\\.?)[ \\t]*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)|([0-9][0-9,]*(?:\\.[0-9]{1,2})?)[ \\t]*(?:INR|Rs\\.?|\\x{20B9})");
     private static final Pattern DEBIT = Pattern.compile("(?i)\\b(debited|withdrawn|spent|purchase|paid|payment|sent|transferred)\\b");
-    private static final Pattern CREDIT = Pattern.compile("(?i)\\b(credited|received|refund|deposited|cashback)\\b");
+    private static final Pattern CREDIT = Pattern.compile("(?i)\\b(credited|received|refund(?:ed)?|deposited|cashback)\\b");
     private static final Pattern MERCHANT = Pattern.compile("(?i)\\b(?:at|to)\\s+([A-Za-z0-9&._ -]{2,36}?)(?:\\s+(?:on|using|via|ref|upi|card|ending|from|account|a/c)\\b|[.;,]|$)");
     private static final Pattern ACCOUNT_SUFFIX = Pattern.compile("(?i)(?:a/c|acct|account|card)(?:\\s*(?:no\\.?|number|ending))?\\s*[:#-]?\\s*(?:x{2,}|\\*+)?([0-9]{3,6})\\b|(?:ending|xx|\\*+)([0-9]{3,6})\\b");
     private static final String[][] BANKS = {

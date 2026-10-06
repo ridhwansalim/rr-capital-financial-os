@@ -13,7 +13,6 @@
   </defs>
 
   <!-- Solid App-Style Background with Rounded Corners -->
-  <rect width="256" height="256" fill="#F8F9FA" rx="56" />
 
   <!-- Centered Favicon Logo Mark -->
   <!-- Scaled and translated to fit perfectly in the 256x256 square -->

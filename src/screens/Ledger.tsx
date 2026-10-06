@@ -228,7 +228,7 @@ export default function Ledger() {
                     {tx.taggedName && (
                       <>
                         <span className="text-slate-700 text-xs">•</span>
-                        <Link to={`/ledger?${tx.contactId ? `contact_id=${encodeURIComponent(tx.contactId)}` : `profile_id=${encodeURIComponent(tx.profileId || '')}`}&type=${encodeURIComponent(tx.type)}`} className="flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/30">
+                        <Link to={`/customers/${encodeURIComponent(tx.contactId || tx.profileId || '')}?kind=${tx.contactId ? 'contact' : 'profile'}`} className="flex items-center text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/30">
                           <User className="w-3 h-3 mr-1" /> {tx.taggedName}
                         </Link>
                       </>
