@@ -1,8 +1,13 @@
 {
+  "version": "2026.10.08",
+  "buildNumber": 20261041,
+  "downloadUrl": "https://financial-os-orcin-ten.vercel.app/android/RR-Capital.apk",
+  "releaseNotes": "Bug fixes and performance improvements",
+  "minSupportedVersion": "2026.01.01",
   "packageId": "com.rrcapital.finance",
-  "versionName": "2026.10.7",
-  "versionCode": 20261007,
+  "versionName": "2026.10.08",
+  "versionCode": 20261041,
   "apkUrl": "https://financial-os-orcin-ten.vercel.app/android/RR-Capital.apk",
-  "sha256": "8c3c5ad16015b9df851a0dfc3d1ac22f4b56eda78de7afeaf9161d794bd97f2e",
-  "releasedAt": "2026-10-06T10:54:24.851Z"
+  "sha256": "354fb5f9a5cfc6983c9ed6bee9b2ce83b3d15f49a37c9dda21293bab78eac950",
+  "releasedAt": "2026-10-08T07:09:46.241Z"
 }

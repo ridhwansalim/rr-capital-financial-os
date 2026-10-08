@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Settings as SettingsIcon, Search, User, Key, Lock, RotateCcw, Trash2, Loader2, Palette, Bot, Info, Fingerprint, Plus, Laptop, Smartphone, LogOut, Sun, Moon, RefreshCw, Download, ArrowLeftRight, ArrowRight, LayoutGrid, X, ArrowUp, ArrowDown, Check } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { formatIndiaDate } from '../lib/financeDate'
@@ -20,12 +20,10 @@ import { ROUTE_REGISTRY, SETTINGS_GROUPS } from '../lib/routeRegistry'
 import { useWorkspaceLayoutContext } from '../lib/workspaceLayoutContext'
 import NativeMessagingIntake from '../components/NativeMessagingIntake'
 import { Capacitor } from '@capacitor/core'
+import { App as CapacitorApp } from '@capacitor/app'
+import { checkAndroidApkUpdate, downloadAndInstallAndroidApk, type ApkUpdateManifest } from '../services/appUpdateService'
 import { authenticateWithBiometrics, checkBiometricAvailability, disableBiometricForOwner, enableBiometricForOwner, isBiometricEnabledForOwner } from '../lib/biometrics'
-import { CapacitorUpdater } from '@capgo/capacitor-updater'
-import { NativeApkUpdater, type AndroidReleaseManifest } from '../lib/nativeApkUpdater'
 import { getNativeLauncherIcon, setNativeLauncherIcon, type LauncherIconId } from '../lib/nativeLauncherIcon'
-
-const RELEASE_ORIGIN = 'https://financial-os-orcin-ten.vercel.app'
 
 interface AppVersionManifest {
   version: string
@@ -52,6 +50,8 @@ const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
 
 export default function Settings() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const isNativeRuntime = Capacitor.isNativePlatform()
   const [launcherIcon, setLauncherIcon] = useState<LauncherIconId>(() => {
     const saved = localStorage.getItem('rr-capital-app-icon')
     return saved === 'dark' || saved === 'cream' || saved === 'monochrome' ? saved : 'system'
@@ -103,12 +103,14 @@ export default function Settings() {
     return () => document.removeEventListener('keydown', closeOnEscape)
   }, [navbarModalOpen])
   const [checkingAppUpdate, setCheckingAppUpdate] = useState(false)
+  const [installedApkVersion, setInstalledApkVersion] = useState('Loading installed APK info…')
+  const [installedApkBuild, setInstalledApkBuild] = useState<number | null>(null)
+  const [androidApkRelease, setAndroidApkRelease] = useState<ApkUpdateManifest | null>(null)
+  const [androidApkUpdateState, setAndroidApkUpdateState] = useState<'idle' | 'current' | 'available' | 'error'>('idle')
   const [appUpdateStatus, setAppUpdateStatus] = useState('')
   const [lastAppUpdateCheck, setLastAppUpdateCheck] = useState(() => localStorage.getItem('rr-capital-remote-version-checked-at') || '')
   const [appUpdateAvailable, setAppUpdateAvailable] = useState(() => localStorage.getItem('rr-capital-update-available') === 'true')
-  const [nativeOtaBundleId, setNativeOtaBundleId] = useState<string | null>(null)
   const [installedWebVersion, setInstalledWebVersion] = useState(import.meta.env.VITE_OTA_RELEASE_VERSION || currentRelease.version)
-  const [installedWebHash, setInstalledWebHash] = useState('')
   const [remoteAppManifest, setRemoteAppManifest] = useState<AppVersionManifest | null>(() => {
     try {
       const stored: unknown = JSON.parse(localStorage.getItem('rr-capital-remote-version-manifest') || 'null')
@@ -118,12 +120,59 @@ export default function Settings() {
     }
   })
   const remoteWebVersion = remoteAppManifest?.version || ''
-  const [webUpdateProgress, setWebUpdateProgress] = useState<number | null>(null)
-  const [installedNativeVersion, setInstalledNativeVersion] = useState('')
-  const [nativeRelease, setNativeRelease] = useState<AndroidReleaseManifest | null>(null)
-  const [nativeReleaseAvailable, setNativeReleaseAvailable] = useState(false)
   const [showReleaseDetails, setShowReleaseDetails] = useState(false)
   const [releaseInfo, setReleaseInfo] = useState<ReleaseNotes>(currentRelease)
+
+  useEffect(() => {
+    if (!isNativeRuntime) return
+    let active = true
+    void CapacitorApp.getInfo().then(info => {
+      if (!active) return
+      const build = Number.parseInt(info.build || '', 10)
+      setInstalledApkVersion(info.version || 'Unknown')
+      setInstalledApkBuild(Number.isSafeInteger(build) ? build : null)
+    }).catch(() => {
+      if (active) setInstalledApkVersion('Could not read installed APK version')
+    })
+    return () => { active = false }
+  }, [])
+
+  const checkAndroidApkUpdates = async () => {
+    if (!isNativeRuntime) return
+    setCheckingAppUpdate(true)
+    setAndroidApkUpdateState('idle')
+    setAndroidApkRelease(null)
+    setAppUpdateStatus('Checking the published Android APK version…')
+    try {
+      const result = await checkAndroidApkUpdate()
+      if (!result) throw new Error('APK update checks are available only in the Android app.')
+      const manifest = result.manifest
+      if (!manifest) throw new Error('The published APK manifest is invalid.')
+      setInstalledApkVersion(result.currentVersion)
+      setInstalledApkBuild(result.currentBuild)
+      setAndroidApkRelease(manifest)
+      setAndroidApkUpdateState(result.updateAvailable ? 'available' : 'current')
+      setAppUpdateStatus(result.updateAvailable
+        ? `Update Available: v${manifest.version} (Build ${manifest.buildNumber})`
+        : 'You are on the latest version.')
+    } catch (error) {
+      setAndroidApkUpdateState('error')
+      setAppUpdateStatus(safeCaughtErrorMessage(error, 'Could not check for APK updates. Check your connection and try again.'))
+    } finally {
+      setCheckingAppUpdate(false)
+    }
+  }
+
+  const openAndroidApkDownload = async () => {
+    if (!isNativeRuntime || !androidApkRelease) return
+    setAppUpdateStatus('Opening Android download…')
+    try {
+      await downloadAndInstallAndroidApk(androidApkRelease)
+      setAppUpdateStatus('APK opened in your browser. Complete the download, then tap the downloaded file to install.')
+    } catch (error) {
+      setAppUpdateStatus(safeCaughtErrorMessage(error, 'Could not open the APK in your browser.'))
+    }
+  }
 
   const loadReleaseInfo = async () => {
     try {
@@ -152,18 +201,6 @@ export default function Settings() {
     window.addEventListener('rr:update-found', markAvailable)
     window.addEventListener('rr:version-manifest', syncVersionManifest)
     const releaseNotesTimer = window.setTimeout(() => { void loadReleaseInfo() }, 0)
-    if (Capacitor.isNativePlatform()) {
-      void Promise.all([CapacitorUpdater.current(), NativeApkUpdater.getInstalledVersion()])
-        .then(([current, installed]) => {
-          setInstalledWebVersion(current.bundle.version || 'Built-in web bundle')
-          setInstalledWebHash(current.bundle.checksum || '')
-          setInstalledNativeVersion(installed.versionName + ' (' + installed.versionCode + ')')
-        })
-        .catch(() => undefined)
-    }
-    if (new URLSearchParams(window.location.search).get('section') === 'updates') {
-      window.setTimeout(() => document.getElementById('app-updates')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 250)
-    }
     return () => {
       window.clearTimeout(releaseNotesTimer)
       window.removeEventListener('rr:update-found', markAvailable)
@@ -171,86 +208,59 @@ export default function Settings() {
     }
   }, [])
 
+  useEffect(() => {
+    if (location.pathname !== '/settings') return
+    const params = new URLSearchParams(location.search)
+    const deepLinkSection = params.get('section') || params.get('tab')
+    const targetId = deepLinkSection === 'updates' ? 'app-updates'
+      : deepLinkSection === 'appearance' ? 'settings-appearance'
+        : deepLinkSection === 'security' ? 'settings-security' : null
+    if (!targetId) return
+
+    let target: HTMLElement | null = null
+    let attempts = 0
+    let pulseTimer = 0
+    let scrollTimer = 0
+    const revealTarget = () => {
+      target = document.getElementById(targetId)
+      if (!target) {
+        if (attempts++ < 20) scrollTimer = window.setTimeout(revealTarget, 120)
+        return
+      }
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      target.classList.add('settings-anchor-target-pulse')
+      pulseTimer = window.setTimeout(() => target?.classList.remove('settings-anchor-target-pulse'), 2100)
+    }
+    scrollTimer = window.setTimeout(revealTarget, 220)
+
+    return () => {
+      window.clearTimeout(scrollTimer)
+      if (pulseTimer) window.clearTimeout(pulseTimer)
+      target?.classList.remove('settings-anchor-target-pulse')
+    }
+  }, [location.pathname, location.search])
+
+  useEffect(() => {
+    if (location.pathname !== '/settings') return
+    if (new URLSearchParams(location.search).get('section') === 'navbar') setNavbarModalOpen(true)
+  }, [location.pathname, location.search])
+
   const checkForAppUpdate = async () => {
+    if (isNativeRuntime) return
     setCheckingAppUpdate(true)
     setAppUpdateStatus('Checking for an update…')
-    setWebUpdateProgress(null)
     const checkedAt = new Date().toISOString()
     setLastAppUpdateCheck(checkedAt)
     localStorage.setItem('rr-capital-remote-version-checked-at', checkedAt)
-    let minimumNativeVersion = remoteAppManifest?.minNativeVersion ?? 1
     try {
       await loadReleaseInfo()
-      const releaseBase = Capacitor.isNativePlatform() ? RELEASE_ORIGIN : window.location.origin
-      const appManifestResponse = await fetch(releaseBase + '/version.json', { cache: 'no-store' })
+      const appManifestResponse = await fetch(window.location.origin + '/version.json', { cache: 'no-store' })
       if (appManifestResponse.ok) {
         const manifest: unknown = await appManifestResponse.json()
         if (isAppVersionManifest(manifest)) {
-          minimumNativeVersion = manifest.minNativeVersion
           setRemoteAppManifest(manifest)
           localStorage.setItem('rr-capital-remote-version-manifest', JSON.stringify(manifest))
         }
-      }
-      if (Capacitor.isNativePlatform()) {
-        const current = await CapacitorUpdater.current()
-        setInstalledWebVersion(current.bundle.version || 'Built-in web bundle')
-        setInstalledWebHash(current.bundle.checksum || '')
-        const installedNative = await NativeApkUpdater.getInstalledVersion()
-        let apkUpdateIsAvailable = false
-        setInstalledNativeVersion(`${installedNative.versionName} (${installedNative.versionCode})`)
-        try {
-          const nativeResponse = await fetch(RELEASE_ORIGIN + '/api/android/version', { cache: 'no-store' })
-          if (nativeResponse.ok) {
-            const manifest = await nativeResponse.json() as AndroidReleaseManifest
-            const validManifest = manifest.packageId === 'com.rrcapital.finance'
-              && Number.isSafeInteger(manifest.versionCode)
-              && typeof manifest.versionName === 'string'
-              && typeof manifest.apkUrl === 'string'
-              && typeof manifest.sha256 === 'string'
-            if (validManifest) {
-              setNativeRelease(manifest)
-              apkUpdateIsAvailable = manifest.versionCode > installedNative.versionCode && /^https:\/\//.test(manifest.apkUrl) && /^[a-f0-9]{64}$/i.test(manifest.sha256)
-              setNativeReleaseAvailable(apkUpdateIsAvailable)
-            }
-          }
-        } catch {
-          // The OTA channel can still be checked if the native release feed is offline.
-        }
-        if (installedNative.versionCode < minimumNativeVersion) {
-          setAppUpdateAvailable(false)
-          setAppUpdateStatus(apkUpdateIsAvailable
-            ? 'This web release requires Android build ' + minimumNativeVersion + '. Download the native APK update below to continue.'
-            : 'This web release requires Android build ' + minimumNativeVersion + '. A compatible APK has not been published yet.')
-          return
-        }
-        const response = await fetch('https://financial-os-orcin-ten.vercel.app/api/ota/updates', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ version_name: current.bundle.version || current.native }),
-          cache: 'no-store',
-        })
-        if (!response.ok) throw new Error('Native update check failed.')
-        const update = await response.json() as { version?: string; url?: string; checksum?: string; message?: string }
-        if (!update.version || !update.url || !update.checksum) {
-          setAppUpdateStatus(`Web bundle ${current.bundle.version || 'built-in'} is current${remoteWebVersion ? ` (latest ${remoteWebVersion})` : ''}.${nativeReleaseAvailable ? ' An Android app update is also available below.' : ''}`)
-          setAppUpdateAvailable(false)
-          return
-        }
-        setWebUpdateProgress(0)
-        const progressListener = await CapacitorUpdater.addListener('download', info => {
-          setWebUpdateProgress(Math.max(0, Math.min(100, Math.round(info.percent))))
-        })
-        let bundle
-        try {
-          bundle = await CapacitorUpdater.download({ url: update.url, version: update.version, checksum: update.checksum })
-        } finally {
-          await progressListener.remove()
-        }
-        setWebUpdateProgress(100)
-        setNativeOtaBundleId(bundle.id)
-        setAppUpdateAvailable(true)
-        setRemoteAppManifest(previous => previous ? { ...previous, version: update.version! } : previous)
-        setAppUpdateStatus(`Web update ${update.version} is downloaded and checksum-verified. Update Now to apply it.`)
-        return
       }
       const registration = await navigator.serviceWorker?.getRegistration()
       if (!registration) {
@@ -274,31 +284,7 @@ export default function Settings() {
     }
   }
 
-  const installAppUpdate = () => {
-    if (Capacitor.isNativePlatform() && nativeOtaBundleId) {
-      setAppUpdateStatus('Installing the web update and restarting RR Capital…')
-      void CapacitorUpdater.set({ id: nativeOtaBundleId }).catch(() => setAppUpdateStatus('The downloaded web update could not be applied. It will remain on the current version.'))
-      return
-    }
-    window.dispatchEvent(new Event('rr:install-app-update'))
-  }
-
-  const installNativeAppUpdate = async () => {
-    if (!nativeRelease) return
-    setAppUpdateStatus(`Preparing Android ${nativeRelease.versionName}…`)
-    try {
-      const result = await NativeApkUpdater.downloadAndInstall({
-        url: nativeRelease.apkUrl,
-        sha256: nativeRelease.sha256,
-        versionCode: nativeRelease.versionCode,
-      })
-      setAppUpdateStatus(result.permissionRequired
-        ? 'Allow RR Capital to install updates in Android Settings, return here, then tap Update APK again.'
-        : 'The verified APK is ready. Complete the installation in Android’s package installer.')
-    } catch (error) {
-      setAppUpdateStatus(safeCaughtErrorMessage(error, 'Could not prepare the Android update. Check your connection and try again.'))
-    }
-  }
+  const installAppUpdate = () => window.dispatchEvent(new Event('rr:install-app-update'))
   const [featureBusy, setFeatureBusy] = useState(false)
   const [featureError, setFeatureError] = useState('')
   const [isSigningOut, setIsSigningOut] = useState(false)
@@ -1062,9 +1048,33 @@ export default function Settings() {
 
       <div className="space-y-6">
 
+        <div className="mb-4 rounded-xl border border-emerald-400/40 bg-emerald-500/20 p-2 text-xs font-bold text-emerald-400 shadow-[0_0_24px_rgba(16,185,129,0.4)] animate-pulse">
+          CURRENT RUNTIME: {isNativeRuntime ? 'NATIVE ANDROID APK' : 'WEB PWA'} | BUILD 20261014
+        </div>
+
         <NativeMessagingIntake />
 
         <section id="app-updates" className="surface-panel scroll-mt-20 rounded-3xl p-6 md:p-8">
+          {isNativeRuntime ? <>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><Download className="h-5 w-5" /></span>
+                <div><h2 className="text-xl font-bold">Android Native App Updates</h2><p className="mt-1 text-sm text-[var(--muted)]">Check and install the latest RR Capital Android APK.</p></div>
+              </div>
+              <button type="button" onClick={() => void checkAndroidApkUpdates()} disabled={checkingAppUpdate} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] px-4 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--surface-strong)] disabled:opacity-50"><RefreshCw className={'h-4 w-4 ' + (checkingAppUpdate ? 'animate-spin' : '')} />{checkingAppUpdate ? 'Checking…' : 'Check for Updates'}</button>
+            </div>
+            <div className="mt-5 rounded-2xl border border-[var(--line)] bg-[var(--surface-soft)] p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Current Installed APK Version &amp; Build</p>
+              <p className="mt-2 text-lg font-bold text-[var(--ink)]">v{installedApkVersion}{installedApkBuild !== null ? ` (Build ${installedApkBuild})` : ''}</p>
+            </div>
+            {appUpdateStatus && androidApkUpdateState !== 'available' && androidApkUpdateState !== 'current' && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{appUpdateStatus}</p>}
+            {androidApkUpdateState === 'available' && androidApkRelease && <div className="mt-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4" role="status">
+              <p className="text-base font-bold text-[var(--ink)]">Update Available: v{androidApkRelease.version} (Build {androidApkRelease.buildNumber})</p>
+              <p className="mt-2 text-sm leading-6 text-[var(--muted)]">{androidApkRelease.releaseNotes}</p>
+              <button type="button" onClick={() => void openAndroidApkDownload()} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] px-5 text-sm font-bold text-white hover:bg-[var(--brand-primary-active)]"><Download className="h-4 w-4" />Download &amp; Install APK</button>
+            </div>}
+            {androidApkUpdateState === 'current' && <p role="status" className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300"><Check className="h-4 w-4" />You are on the latest version.</p>}
+          </> : <>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex items-start gap-3">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><Download className="h-5 w-5" /></span>
@@ -1079,20 +1089,15 @@ export default function Settings() {
           {appUpdateStatus && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{appUpdateStatus}</p>}
           {lastAppUpdateCheck && <p className="mt-1 text-xs text-[var(--muted-soft)]">Last checked {new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(lastAppUpdateCheck))}</p>}
           <div className="mt-4 grid gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface-soft)] p-3 text-xs text-[var(--muted)] sm:grid-cols-2 lg:grid-cols-3">
-            <p>Installed web version: <strong className="text-[var(--ink)]">{installedWebVersion}</strong>{installedWebHash && <span className="ml-1"># {installedWebHash.slice(0, 12)}</span>}</p>
+            <p>Installed web version: <strong className="text-[var(--ink)]">{installedWebVersion}</strong></p>
             <p>Latest web version: <strong className="text-[var(--ink)]">{remoteWebVersion || 'Check for updates'}</strong></p>
             <p>Release build: <strong className="text-[var(--ink)]">{remoteAppManifest ? remoteAppManifest.build : 'Not checked'}</strong></p>
             <p>Commit: <strong className="text-[var(--ink)]">{remoteAppManifest?.commit || 'Not checked'}</strong></p>
             <p>Minimum native version: <strong className="text-[var(--ink)]">{remoteAppManifest?.minNativeVersion ?? 'Not checked'}</strong></p>
-            {Capacitor.isNativePlatform() && <>
-              <p>Installed Android app: <strong className="text-[var(--ink)]">{installedNativeVersion || 'Check for updates'}</strong></p>
-              <p>Latest Android app: <strong className="text-[var(--ink)]">{nativeRelease ? nativeRelease.versionName + ' (' + nativeRelease.versionCode + ')' : 'No published APK update'}</strong></p>
-            </>}
           </div>
-          {webUpdateProgress !== null && <div className="mt-4" role="status" aria-live="polite"><div className="mb-1 flex justify-between text-xs text-[var(--muted)]"><span>Downloading web update</span><span>{webUpdateProgress}%</span></div><div className="h-2 overflow-hidden rounded-full bg-[var(--surface-strong)]"><div className="h-full rounded-full bg-[var(--brand-primary)] transition-[width] duration-200" style={{ width: webUpdateProgress + '%' }} /></div></div>}
           {appUpdateAvailable && <div className="mt-4 rounded-2xl border border-[var(--brand-primary)]/30 bg-[var(--brand-tint)] p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--brand-primary-active)]">Web update available - {remoteWebVersion || releaseInfo.version}</p><p className="mt-1 text-xs text-[var(--muted)]">This refreshes the app web runtime without reinstalling the Android APK.</p></div><button type="button" onClick={installAppUpdate} className="min-h-10 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--brand-primary-active)]">Install &amp; Reload</button></div></div>}
-          {Capacitor.isNativePlatform() && nativeReleaseAvailable && nativeRelease && <div className="mt-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-sm font-semibold text-[var(--ink)]">Native Android update - {nativeRelease.versionName}</p><p className="mt-1 text-xs text-[var(--muted)]">The APK is SHA-256 verified. Android will ask you to confirm installation.</p></div><button type="button" onClick={() => void installNativeAppUpdate()} className="min-h-10 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--brand-primary-active)]">Download &amp; Install APK</button></div></div>}
           <div className="mt-5 border-t border-[var(--line)] pt-4"><p className="text-sm font-semibold">Latest release - {releaseInfo.version}</p><p className="mt-1 text-sm leading-6 text-[var(--muted)]">{releaseInfo.brief}</p><button type="button" aria-expanded={showReleaseDetails} onClick={() => setShowReleaseDetails(value => !value)} className="mt-3 text-sm font-semibold text-[var(--brand-primary-active)] hover:underline">{showReleaseDetails ? 'Hide detailed summary' : 'View detailed summary'}</button>{showReleaseDetails && <ul className="mt-3 space-y-2 pl-5 text-sm leading-6 text-[var(--muted)]">{releaseInfo.details.map(detail => <li key={detail} className="list-disc">{detail}</li>)}</ul>}</div>
+          </>}
         </section>
         {showModules && <section className="surface-panel rounded-3xl p-6 md:p-8">
           <div className="flex items-center justify-between gap-4">
