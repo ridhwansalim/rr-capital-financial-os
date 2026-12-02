@@ -30,6 +30,7 @@ import { App as CapacitorApp } from '@capacitor/app'
 import { checkAndroidApkUpdate, downloadAndInstallAndroidApk, type ApkUpdateManifest } from '../services/appUpdateService'
 import { authenticateWithBiometrics, checkBiometricAvailability, disableBiometricForOwner, enableBiometricForOwner, isBiometricEnabledForOwner } from '../lib/biometrics'
 import { getNativeLauncherIcon, setNativeLauncherIcon, type LauncherIconId } from '../lib/nativeLauncherIcon'
+import { localDB } from '../lib/db'
 
 interface AppVersionManifest {
   version: string
@@ -259,6 +260,35 @@ export default function Settings() {
   const [featureError, setFeatureError] = useState('')
   const [isSigningOut, setIsSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState('')
+  const [wipeConfirmText, setWipeConfirmText] = useState('')
+  const [wipeBusy, setWipeBusy] = useState(false)
+  const [wipeMessage, setWipeMessage] = useState('')
+  // Server wipe runs first; local queued entries are kept if it fails.
+  const wipeFinancialData = async () => {
+    if (wipeConfirmText !== 'DELETE' || wipeBusy) return
+    setWipeBusy(true)
+    setWipeMessage('')
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      const { error } = await supabase.rpc('reset_owner_financial_data')
+      if (error) throw error
+      if (user) {
+        try {
+          await localDB.transaction('rw', localDB.outbox, localDB.accountCache, localDB.contactCache, async () => {
+            await localDB.outbox.where('owner_id').equals(user.id).delete()
+            await localDB.accountCache.delete(user.id)
+            await localDB.contactCache.delete(user.id)
+          })
+        } catch {
+          // The reload below clears in-memory state; caches refill from the server.
+        }
+      }
+      window.location.reload()
+    } catch (err) {
+      setWipeMessage(safeCaughtErrorMessage(err, 'Could not clear your data. Nothing was changed.'))
+      setWipeBusy(false)
+    }
+  }
   const [guidedHelpEnabled, setGuidedHelpState] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [isLoading, setIsLoading] = useState(true)
@@ -1287,6 +1317,38 @@ export default function Settings() {
                   </div>
                 )}
               </div>
+            </div>
+
+            <div className="mt-8 p-6 border border-rose-500/30 bg-rose-500/5 rounded-2xl">
+              <h3 className="text-rose-400 font-bold mb-2 flex items-center">
+                <Trash2 className="w-4 h-4 mr-2" /> Danger Zone
+              </h3>
+              <p className="text-sm text-slate-400 mb-6">
+                Permanently clears every transaction, account, contact, obligation, savings vault and goal, budget, and list. Your login and profile stay. This cannot be undone, and unsynced offline entries on this device are discarded.
+              </p>
+              <div className="flex flex-col space-y-1 max-w-md">
+                <label htmlFor="wipe-confirm" className="text-xs font-semibold tracking-wide text-rose-400/70 uppercase">
+                  Type "DELETE" to confirm
+                </label>
+                <input
+                  id="wipe-confirm"
+                  type="text"
+                  value={wipeConfirmText}
+                  onChange={(e) => setWipeConfirmText(e.target.value)}
+                  placeholder="DELETE"
+                  className="w-full bg-black/20 border border-rose-500/30 rounded-xl px-4 py-3 text-white outline-none focus:border-rose-500 transition-colors"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void wipeFinancialData()}
+                disabled={wipeConfirmText !== 'DELETE' || wipeBusy}
+                className="mt-4 px-6 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-bold transition-all disabled:opacity-30 disabled:hover:bg-rose-600 inline-flex items-center gap-2"
+              >
+                {wipeBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                Permanently Delete Data
+              </button>
+              {wipeMessage && <p role="alert" className="mt-3 text-sm text-rose-300">{wipeMessage}</p>}
             </div>
           </section>
         </SettingsPanel>
