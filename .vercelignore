@@ -17,7 +17,10 @@ design-backups/
 docs/
 e2e/
 .tmp-supabase-cli/
-supabase/
+supabase/*
+!supabase/functions
+supabase/functions/*
+!supabase/functions/_shared
 
 .qa-checkpoints/
 .ota-web-bundle/
