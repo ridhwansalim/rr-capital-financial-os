@@ -38,6 +38,16 @@ type Account = CachedAccount & { balance?: number; credit_limit?: number }
 type TransactionTemplate = { id: string; name: string; transaction_type: 'expense' | 'income' | 'transfer'; amount: number | null; fee_amount: number; description: string; from_account_id: string | null; to_account_id: string | null }
 export type TransactionDraft = { type: 'expense' | 'income' | 'transfer'; amount: string; feeAmount: string; description: string; selectedAccount: string; targetAccount: string; occurredOn?: string; parsedSuggestion?: { ownerId: string; candidateKey: string; ledgerRequestId: string } }
 
+type SplitRow = { key: string; accountId: string; amount: string }
+const MAX_SPLIT_LINES = 10
+let splitRowSeq = 0
+const newSplitRow = (accountId = ''): SplitRow => ({ key: `split-${++splitRowSeq}`, accountId, amount: '' })
+const toSplitCents = (value: string) => {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) : 0
+}
+const formatSplitRupees = (cents: number) => `₹${(cents / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
 export default function TransactionModal({ isOpen, onClose, initialFile, initialDraft }: TransactionModalProps) {
   const { vaults: allVaults, loading: vaultsLoading, error: vaultLoadError } = useSavingsVaults()
   const [type, setType] = useState<'expense' | 'income' | 'transfer'>('expense')
@@ -53,6 +63,10 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
   const [templateBusy, setTemplateBusy] = useState(false)
   const [selectedAccount, setSelectedAccount] = useState('')
   const [targetAccount, setTargetAccount] = useState('')
+  const [splitMode, setSplitMode] = useState(false)
+  const [splitRows, setSplitRows] = useState<SplitRow[]>(() => [newSplitRow(), newSplitRow()])
+  // Retries of the same split reuse these IDs so the server returns the existing entries.
+  const splitRequest = useRef<{ fingerprint: string; groupId: string; requestIds: string[] } | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const isSubmittingRef = useRef(false)
   const releaseNavigationBlockerRef = useRef(false)
@@ -97,6 +111,9 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
       setSelectedAccount(initialDraft?.selectedAccount || '')
       setTargetAccount(initialDraft?.targetAccount || '')
       setType(initialDraft?.type || 'expense')
+      setSplitMode(false)
+      setSplitRows([newSplitRow(), newSplitRow()])
+      splitRequest.current = null
       setAmount(initialDraft?.amount || '')
       setFeeAmount(initialDraft?.feeAmount || '')
       setDescription(initialDraft?.description || '')
@@ -421,6 +438,40 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
         throw new Error('Enter a positive amount with at most two decimal places.')
       }
 
+      if (splitMode && type !== 'transfer') {
+        if (!navigator.onLine) throw new Error('Split entries need an internet connection. Your draft is still here.')
+        if (referenceTags.length > 0) throw new Error('Remove the reference tags to save a split. Tags apply to single-account entries.')
+        const totalCents = Math.round(parsedAmount * 100)
+        const lines = splitRows.map(row => ({ accountId: row.accountId, cents: toSplitCents(row.amount) }))
+        if (lines.length < 2 || lines.some(line => !line.accountId || line.cents <= 0)) throw new Error('Choose an account and an amount for every split line.')
+        if (new Set(lines.map(line => line.accountId)).size !== lines.length) throw new Error('Each split line must use a different account.')
+        if (lines.reduce((sum, line) => sum + line.cents, 0) !== totalCents) throw new Error('The split amounts must add up to the total.')
+        for (const line of lines) {
+          const account = accounts.find(item => item.id === line.accountId)
+          if (!account) throw new Error('Choose an account for every split line.')
+          if (isDateBeforeOpeningDate(transactionDate, account.opening_date)) throw new Error(`Choose a date on or after ${account.name}'s start date.`)
+        }
+        const fingerprint = JSON.stringify({ type, total: totalCents, description, transactionDate, lines })
+        if (!splitRequest.current || splitRequest.current.fingerprint !== fingerprint) {
+          splitRequest.current = { fingerprint, groupId: crypto.randomUUID(), requestIds: lines.map(() => crypto.randomUUID()) }
+        }
+        const { groupId, requestIds } = splitRequest.current
+        const { error: splitError } = await withRequestTimeout(supabase.rpc('post_split_transaction', {
+          p_group_id: groupId,
+          p_total: totalCents / 100,
+          p_direction: type,
+          p_description: description.trim() || (type === 'income' ? 'Split income' : 'Split expense'),
+          p_created_at: indiaDateInputToIso(transactionDate),
+          p_lines: lines.map((line, index) => ({ request_id: requestIds[index], account_id: line.accountId, amount: line.cents / 100 })),
+        } as never), 'Split transaction')
+        if (splitError) throw splitError
+        postedOrQueued = true
+        window.dispatchEvent(new Event('rr:financial-data-changed'))
+        handleClose(true)
+        if (window.location.pathname === '/') window.location.reload()
+        return
+      }
+
       if (type !== 'transfer' && isVaultChoice(selectedAccount)) throw new Error('Choose an account for income or expenses. Use Transfer for a savings vault.')
       const vaultMovement = type === 'transfer' ? resolveVaultTransfer(selectedAccount, targetAccount, session.user.id, accounts, allVaults) : null
       if (vaultMovement) {
@@ -598,6 +649,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
   const vaultDescription = fromVault ? `${separateVault?'Withdraw savings':'Release savings'} from ${fromVault.name}` : toVault ? `${separateVault?'Add money':'Reserve money'} in ${toVault.name}` : 'Savings vault transfer'
   const changeType = (next: 'expense' | 'income' | 'transfer') => {
     setType(next); setError(null)
+    if (next === 'transfer') setSplitMode(false)
     if (next !== 'transfer') {
       if (isVaultChoice(selectedAccount)) setSelectedAccount(accounts[0]?.id || '')
       if (isVaultChoice(targetAccount)) setTargetAccount(accounts[1]?.id || accounts[0]?.id || '')
@@ -718,6 +770,43 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
               </div>
 
               <div className="fm-transfer-accounts" data-transfer={type === 'transfer'}>
+                {type !== 'transfer' && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-slate-400">{type === 'income' ? 'Received into more than one place?' : 'Paid from more than one account?'}</span>
+                    <button type="button" role="switch" aria-checked={splitMode} aria-label="Split across accounts" disabled={isSubmitting}
+                      onClick={() => { setSplitMode(value => !value); setError(null) }}
+                      className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors disabled:opacity-50 ${splitMode ? 'border-emerald-400/60 bg-emerald-500/40' : 'border-white/15 bg-white/10'}`}>
+                      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${splitMode ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                    </button>
+                  </div>
+                )}
+                {splitMode && type !== 'transfer' ? (
+                  <div className="min-w-0 flex-1 flex flex-col gap-2" data-fm-motion="transaction-source">
+                    <p className="text-xs font-semibold tracking-wide text-white/50 uppercase">{type === 'income' ? 'Received into' : 'Paid from'}</p>
+                    {splitRows.map((row, index) => (
+                      <div key={row.key} className="grid grid-cols-[1fr_120px_auto] items-center gap-2">
+                        <AppSelect aria-label={`${type === 'income' ? 'Receiving' : 'Paying'} account ${index + 1}`} value={row.accountId} onChange={(e) => setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, accountId: e.target.value } : item))} disabled={isSubmitting} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-indigo-500/50 appearance-none">
+                          <option value="">Choose account</option>
+                          {accounts.map(acc => <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name}</option>)}
+                        </AppSelect>
+                        <input aria-label={`Amount ${index + 1}`} type="number" min="0.01" step="0.01" placeholder="0.00" value={row.amount} disabled={isSubmitting} onChange={(e) => setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, amount: e.target.value } : item))} className="min-w-0 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-right text-sm text-white outline-none placeholder:text-white/35 focus:border-emerald-400/60" />
+                        {splitRows.length > 2 ? <button type="button" aria-label={`Remove line ${index + 1}`} disabled={isSubmitting} onClick={() => setSplitRows(rows => rows.filter(item => item.key !== row.key))} className="grid h-9 w-9 place-items-center rounded-full border border-white/10 text-slate-300 hover:bg-white/5"><X className="h-4 w-4" /></button> : <span className="w-9" />}
+                      </div>
+                    ))}
+                    {splitRows.length < MAX_SPLIT_LINES && <button type="button" disabled={isSubmitting} onClick={() => setSplitRows(rows => [...rows, newSplitRow()])} className="self-start text-xs font-semibold text-emerald-300 hover:text-emerald-200">+ Add another account</button>}
+                    {(() => {
+                      const totalCents = toSplitCents(amount)
+                      const enteredCents = splitRows.reduce((sum, row) => sum + toSplitCents(row.amount), 0)
+                      const leftCents = totalCents - enteredCents
+                      return (
+                        <div className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2 text-xs">
+                          <span className="text-slate-400">Entered {formatSplitRupees(enteredCents)} of {formatSplitRupees(totalCents)}</span>
+                          <span className={leftCents === 0 && totalCents > 0 ? 'text-emerald-300' : 'text-amber-300'}>{totalCents === 0 ? 'Enter the total above' : leftCents === 0 ? 'Matches total' : leftCents > 0 ? `${formatSplitRupees(leftCents)} left to assign` : `${formatSplitRupees(-leftCents)} too much`}</span>
+                        </div>
+                      )
+                    })()}
+                  </div>
+                ) : (
                 <div className="min-w-0 flex-1 flex flex-col space-y-1" data-fm-motion="transaction-source">
                   <label htmlFor="transaction-account"><ModalChangeText text={type === 'income' ? 'To Account' : 'From Account'}/></label>
                   <AppSelect id="transaction-account" aria-label={type === 'income' ? 'To Account' : 'From Account'} value={selectedAccount} onChange={(e) => {
@@ -726,6 +815,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
                     {endpointOptions(true)}
                   </AppSelect>
                 </div>
+                )}
                 <ModalPresence show={type === 'transfer'} axis="opacity">
                   <div className="min-w-0 flex-1 flex flex-col space-y-1">
                     <label htmlFor="transaction-target-account" className="text-xs font-semibold tracking-wide text-white/50 uppercase">To Account</label>
