@@ -67,6 +67,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
   const [splitMode, setSplitMode] = useState(false)
   const [splitRows, setSplitRows] = useState<SplitRow[]>(() => [newSplitRow(), newSplitRow()])
   // Retries of the same split reuse these IDs so the server returns the existing entries.
+  const [splitCreateKey, setSplitCreateKey] = useState<string | null>(null)
   const splitRequest = useRef<{ fingerprint: string; groupId: string; requestIds: string[] } | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const isSubmittingRef = useRef(false)
@@ -399,8 +400,10 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
       
       await fetchAccounts()
       
-      if (newAccountSource) setSelectedAccount(createdAccountId)
+      if (splitCreateKey) setSplitRows(rows => rows.map(item => item.key === splitCreateKey ? { ...item, accountId: createdAccountId } : item))
+      else if (newAccountSource) setSelectedAccount(createdAccountId)
       else setTargetAccount(createdAccountId)
+      setSplitCreateKey(null)
       
       setIsCreatingAccount(false)
       setNewAccName('')
@@ -723,6 +726,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
             {newAccType==='loan' && <div><label htmlFor="inline-loan-lender">Lender (optional)</label><input id="inline-loan-lender" value={newAccInstitution} onChange={e=>setNewAccInstitution(e.target.value)}/></div>}
             </div>{newAccType==='loan' && <ModalDisclosure className="fm-details" summary="Loan terms & repayment plan"><LoanTermsFields value={newLoanTerms} onChange={setNewLoanTerms} dueDay={newLoanDueDay} onDueDay={setNewLoanDueDay} statementDay={newLoanStatementDay} onStatementDay={setNewLoanStatementDay} disabled={isSubmitting}/></ModalDisclosure>}</div><div className="fm-footer">
               <button type="button" onClick={() => {
+                setSplitCreateKey(null)
                 setIsCreatingAccount(false)
               }} className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold transition-colors">Back</button>
               <button type="submit" disabled={isSubmitting} className="flex-1 flex justify-center py-3 bg-indigo-500 hover:bg-indigo-600 text-white rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(99,102,241,0.3)] disabled:opacity-50">
@@ -782,9 +786,10 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
                     <label>{type === 'income' ? 'Received into' : 'Paid from'}</label>
                     {splitRows.map((row, index) => (
                       <div key={row.key} className="fm-split-row">
-                        <AppSelect aria-label={`${type === 'income' ? 'Receiving' : 'Paying'} account ${index + 1}`} value={row.accountId} onChange={(e) => setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, accountId: e.target.value } : item))} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none" disabled={isSubmitting}>
+                        <AppSelect aria-label={`${type === 'income' ? 'Receiving' : 'Paying'} account ${index + 1}`} value={row.accountId} onChange={(e) => { if (e.target.value === 'NEW') { setSplitCreateKey(row.key); setNewAccountSource(true); setIsCreatingAccount(true); return } setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, accountId: e.target.value } : item)) }} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none" disabled={isSubmitting}>
                           <option value="">Choose account</option>
                           {accounts.map(acc => <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name}</option>)}
+                          <option value="NEW" className="font-bold text-indigo-400">+ Create New Account</option>
                         </AppSelect>
                         <input aria-label={`Amount ${index + 1}`} type="number" min="0.01" step="0.01" placeholder="0.00" value={row.amount} disabled={isSubmitting} onChange={(e) => setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, amount: e.target.value } : item))} className="fm-split-amount w-full min-w-0 bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white placeholder:text-white/20 outline-none focus:border-indigo-500/50 transition-colors" />
                         {splitRows.length > 2

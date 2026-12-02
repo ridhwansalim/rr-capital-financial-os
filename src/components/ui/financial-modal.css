@@ -150,3 +150,5 @@ html[data-theme="light"] .financial-modal textarea::placeholder { color: #59574f
 .fm-split-add:hover {color:var(--ink);}
 .fm-split-status {display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin:0;font-size:12px;color:var(--muted);}
 .fm-split-spacer {width:44px;}
+.fm-split-toggle, .fm-split-block {grid-column:1 / -1;}
+.fm-money-date .app-date-input > input {-webkit-appearance:none;appearance:none;min-width:0;width:100%;max-width:100%;font-size:15px;}
