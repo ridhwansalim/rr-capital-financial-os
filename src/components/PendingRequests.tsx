@@ -1,8 +1,19 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import AppSelect from './ui/AppSelect'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { safeCaughtErrorMessage } from '../lib/safeErrorMessages'
 import { Check, X, Loader2, Wallet, AlertCircle, Trash2, CalendarDays, ArrowDownLeft } from 'lucide-react'
 import { formatIndiaDate, isAccountOpenForOccurrence } from '../lib/financeDate'
+
+function requestAge(value?: string | null) {
+  if (!value) return 'time unavailable'
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 60_000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
+}
 
 export default function PendingRequests({ compact = false, showEmpty = false }: { compact?: boolean; showEmpty?: boolean } = {}) {
   const [requests, setRequests] = useState<any[]>([])
@@ -12,8 +23,10 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
   const [processingId, setProcessingId] = useState<string | null>(null)
   const [acceptingId, setAcceptingId] = useState<string | null>(null)
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
+  const fetchSequence = useRef(0)
 
   const fetchInboxData = useCallback(async () => {
+    const sequence = ++fetchSequence.current
     try {
       const { data: { session } } = await supabase.auth.getSession()
       const user = session?.user
@@ -31,6 +44,9 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
         supabase.from('recurring_emis').select('*').eq('status', 'DECLINED').eq('owner_id', user.id),
         supabase.from('settlements').select('*').eq('status', 'DECLINED').eq('initiator_id', user.id).is('initiator_dismissed_at', null),
       ])
+      const requestError = [incDebtResult, incEmiResult, incSettlementResult, decDebtResult, decEmiResult, decSettlementResult].find(result => result.error)?.error
+      if (requestError) throw requestError
+      if (sequence !== fetchSequence.current) return
       const { data: accData, error: accountError } = accountResult
       const { data: balanceData, error: balanceError } = balanceResult
       if (accountError) throw accountError
@@ -68,6 +84,7 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
       })
 
       const { data: profiles } = await supabase.rpc('profile_labels', { p_profile_ids: Array.from(profileIds) })
+      if (sequence !== fetchSequence.current) return
 
       const enrich = (data: any[]) => data.map(req => {
         let targetId = req.owner_id
@@ -85,7 +102,26 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
     } catch { console.error('Could not load request inbox') } finally { setIsLoading(false) }
   }, [])
 
-  useEffect(() => { void fetchInboxData() }, [fetchInboxData])
+  useEffect(() => {
+    void fetchInboxData()
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void fetchInboxData()
+    }
+    window.addEventListener('focus', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    const timer = window.setInterval(refreshWhenVisible, 20_000)
+    const channel = supabase.channel('pending-request-inbox-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'obligations' }, refreshWhenVisible)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'recurring_emis' }, refreshWhenVisible)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'settlements' }, refreshWhenVisible)
+      .subscribe()
+    return () => {
+      window.removeEventListener('focus', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      window.clearInterval(timer)
+      void supabase.removeChannel(channel)
+    }
+  }, [fetchInboxData])
 
   const handleDecline = async (id: string, category: 'debt' | 'emi' | 'settlement') => {
     const reason = window.prompt("Why are you declining this transaction?")
@@ -103,7 +139,7 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
         if (error) throw error
       }
       window.dispatchEvent(new Event('rr:financial-data-changed'))
-      setRequests(requests.filter(req => !(req.id === id && req.req_category === category)))
+      await fetchInboxData()
     } catch (error) { alert(safeCaughtErrorMessage(error, 'Could not decline this request. Refresh the inbox and try again.')) } finally { setProcessingId(null) }
   }
 
@@ -191,7 +227,7 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
     <div className={`${compact ? '' : 'mb-6 '}space-y-3 animate-in fade-in slide-in-from-top-4`}>
       {showEmpty && requests.length === 0 && declinedAlerts.length === 0 && <p className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">You’re all caught up. There are no pending approvals.</p>}
       {requests.length > 0 && <h3 className="text-sm font-bold text-amber-500 uppercase tracking-wider">Pending Approvals</h3>}
-      {requests.map(req => {
+      {[...requests].sort((a, b) => new Date(a.created_at || a.transaction_date || 0).getTime() - new Date(b.created_at || b.transaction_date || 0).getTime()).map(req => {
         const isEmi = req.req_category === 'emi'
         const isSettlement = req.req_category === 'settlement'
         const isSplitShare = req.req_category === 'debt' && req.is_split_share === true
@@ -236,6 +272,7 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
                       <p className="text-xs text-slate-400">Occurred on: <span className="text-slate-200">{formatIndiaDate(req.created_at)}</span></p>
                     </div>
                   )}
+                  <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/15 px-2.5 py-1.5 text-[10px] font-medium text-slate-300"><CalendarDays className="h-3 w-3 text-amber-300" />Requested {req.created_at ? formatIndiaDate(req.created_at) : 'date unavailable'} · {requestAge(req.created_at)}</p>
                 </div>
               </div>
               
@@ -266,11 +303,11 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
                 <div className="flex flex-col md:flex-row gap-3">
                   <div className="relative flex-1">
                     <Wallet className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                    <select aria-label="Receiving account" value={selectedAccountId} onChange={(e) => setSelectedAccountId(e.target.value)} disabled={eligibleAccounts.length === 0} className="w-full bg-black/40 border border-amber-500/30 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-amber-500 appearance-none disabled:opacity-50">
+                    <AppSelect aria-label="Receiving account" value={selectedAccountId} onChange={(e) => setSelectedAccountId(e.target.value)} disabled={eligibleAccounts.length === 0} className="w-full bg-black/40 border border-amber-500/30 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-amber-500 appearance-none disabled:opacity-50">
                       {eligibleAccounts.map(acc => (
                         <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name} ({acc.type}, ₹{acc.balance})</option>
                       ))}
-                    </select>
+                    </AppSelect>
                   </div>
                   <div className="flex gap-2">
                     <button onClick={() => confirmAccept(req.id, req.req_category)} disabled={processingId === req.id || eligibleAccounts.length === 0 || !eligibleAccounts.some(account => account.id === selectedAccountId)} className="flex-1 md:flex-none flex justify-center items-center px-6 py-3 bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-bold rounded-xl transition-colors shadow-lg shadow-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed">

@@ -1,17 +1,20 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
 import { Capacitor } from '@capacitor/core'
-import { CapacitorUpdater } from '@capgo/capacitor-updater'
 import { ThemeProvider } from './components/ThemeProvider'
 import { AutoLockProvider } from './components/AutoLockProvider'
 import ProtectedRoute from './components/ProtectedRoute'
 import Layout from './components/Layout'
 import ReloadPrompt from './components/ReloadPrompt'
+import ScrollToTop from './components/ScrollToTop'
+import PageMotion from './components/motion/PageMotion'
 import { AUTH_ROUTE, ROUTE_COMPONENT_LOADERS, ROUTE_REGISTRY } from './lib/routeRegistry'
 import { supabase } from './lib/supabase'
+import { useParsedTransactionSuggestions } from './lib/parsedTransactionSuggestions'
 import { handleAuthDeepLink } from './lib/nativeOAuthCallback'
+import { checkAndroidApkUpdate, downloadAndInstallAndroidApk, type ApkUpdateManifest } from './services/appUpdateService'
 
 // Load only the active screen immediately; keep the established route and layout flow.
 const Auth = lazy(() => import('./screens/Auth'))
@@ -85,14 +88,19 @@ function NativeUpdateBootstrap() {
   useEffect(() => {
     const isNative = Capacitor.isNativePlatform()
     if (isNative) {
-      // Capgo's configured atBackground policy checks the OTA endpoint and stages
-      // compatible web bundles; notifyAppReady confirms this launch is healthy.
-      void CapacitorUpdater.notifyAppReady().catch(() => undefined)
+      const launch = Number(localStorage.getItem('rr-capital-launch-number') || 0) + 1
+      localStorage.setItem('rr-capital-launch-number', String(launch))
+      if (Capacitor.getPlatform() === 'android') {
+        void checkAndroidApkUpdate().then(check => {
+          if (!check?.updateAvailable || !check.manifest) return
+          if (Number(sessionStorage.getItem('rr-capital-apk-dismissed-launch')) === launch) return
+          window.dispatchEvent(new CustomEvent('rr:android-apk-update', { detail: { ...check, launch } }))
+        }).catch(() => undefined)
+      }
+      return
     }
-
     // Keep a fresh release snapshot available to Settings without delaying app startup.
-    const versionUrl = isNative ? 'https://financial-os-orcin-ten.vercel.app/version.json' : '/version.json'
-    void fetch(versionUrl, { cache: 'no-store' })
+    void fetch('/version.json', { cache: 'no-store' })
       .then(async response => {
         if (!response.ok) return
         const manifest = await response.json() as Record<string, unknown>
@@ -104,8 +112,71 @@ function NativeUpdateBootstrap() {
         }
       })
       .catch(() => undefined)
+
   }, [])
 
+  return null
+}
+
+function AndroidApkUpdatePrompt() {
+  const [manifest, setManifest] = useState<ApkUpdateManifest | null>(null)
+  const [launch, setLaunch] = useState(0)
+  const [currentVersion, setCurrentVersion] = useState('')
+  const [currentBuild, setCurrentBuild] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== 'android') return
+    const show = (event: Event) => {
+      const detail = (event as CustomEvent<{ manifest?: ApkUpdateManifest; launch?: number; currentVersion?: string; currentBuild?: number }>).detail
+      if (detail?.manifest) {
+        setManifest(detail.manifest)
+        setLaunch(detail.launch || 0)
+        setCurrentVersion(detail.currentVersion || '')
+        setCurrentBuild(detail.currentBuild || 0)
+        setStatus('')
+      }
+    }
+    window.addEventListener('rr:android-apk-update', show)
+    return () => window.removeEventListener('rr:android-apk-update', show)
+  }, [])
+
+  if (Capacitor.getPlatform() !== 'android' || !manifest) return null
+  const later = () => {
+    sessionStorage.setItem('rr-capital-apk-dismissed-launch', String(launch))
+    setManifest(null)
+  }
+  const update = async () => {
+    setBusy(true)
+    setStatus('Opening Android APK download...')
+    try {
+      await downloadAndInstallAndroidApk(manifest)
+      setStatus('APK opened in Android. Complete the download, then tap the downloaded file to install.')
+    } catch {
+      setStatus('Could not download the update. Check your connection and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" role="presentation">
+    <section role="dialog" aria-modal="true" aria-labelledby="android-apk-update-title" className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--app-panel-strong)] p-6 text-[var(--ink)] shadow-2xl">
+      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--brand-primary-active)]">Android app update</p>
+      <h2 id="android-apk-update-title" className="mt-2 text-xl font-bold">RR Capital {manifest.version} is available</h2>
+      <p className="mt-2 text-sm text-[var(--muted)]">Current {currentVersion} ({currentBuild}) · New {manifest.version} ({manifest.buildNumber})</p>
+      <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-[var(--muted)]">{manifest.releaseNotes}</p>
+      {status && <p role="status" aria-live="polite" className="mt-4 rounded-xl bg-[var(--surface-soft)] p-3 text-sm text-[var(--muted)]">{status}</p>}
+      <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <button type="button" onClick={later} disabled={busy} className="min-h-11 rounded-xl border border-[var(--line)] px-4 text-sm font-semibold disabled:opacity-50">Later</button>
+        <button type="button" onClick={() => void update()} disabled={busy} className="min-h-11 rounded-xl bg-[var(--brand-primary)] px-4 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Preparing update…' : 'Download & Update Now'}</button>
+      </div>
+    </section>
+  </div>
+}
+
+function ParsedSuggestionBootstrap() {
+  useParsedTransactionSuggestions()
   return null
 }
 
@@ -115,9 +186,12 @@ export default function App() {
       <AutoLockProvider>
         <LiquidToggleFilters />
         <Router>
+          <ScrollToTop />
+          <PageMotion />
           <OAuthDeepLinkHandler />
           <NativeUpdateBootstrap />
-          <ReloadPrompt />
+          <AndroidApkUpdatePrompt />
+          {!Capacitor.isNativePlatform() && <ReloadPrompt />}
             <Routes>
               {/* Public Route */}
               <Route path={AUTH_ROUTE.path} element={<Suspense fallback={<ScreenLoading />}><Auth /></Suspense>} />
@@ -127,6 +201,7 @@ export default function App() {
               <Route path="/*" element={
                 <ProtectedRoute>
                   <Layout>
+                    <ParsedSuggestionBootstrap />
                     <Suspense fallback={<ScreenLoading />}>
                     <Routes>
                       {ROUTE_REGISTRY.map(route => {

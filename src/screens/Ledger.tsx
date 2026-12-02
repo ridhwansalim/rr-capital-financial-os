@@ -1,6 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import { loadTransactionReferences } from '../lib/transactionReferenceData'
+import { savedReferencePerson } from '../lib/transactionReferences'
+import AnimatedNumber from '../components/motion/AnimatedNumber'
+import { formatINR } from '../lib/formatCurrency'
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { ArrowRightLeft, Search, Loader2, User, Wallet, ArrowDownRight, ArrowUpRight, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { usePageSnapshot } from '../lib/pageData'
 import { formatIndiaDate } from '../lib/financeDate'
 import PageHeader from '../components/PageHeader'
 import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
@@ -10,10 +15,12 @@ import { Link, useSearchParams } from 'react-router-dom'
 interface Transaction {
   id: string
   amount: number
+  charges: number
   description: string
   created_at: string
   type: 'income' | 'expense' | 'transfer'
   accountName: string
+  references: Array<{ kind: 'profile' | 'contact'; id: string; name: string }>
   taggedName: string | null
   contactId: string | null
   profileId: string | null
@@ -23,22 +30,22 @@ interface Transaction {
 
 export default function Ledger() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [isLoading, setIsLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [filterType, setFilterType] = useState<'all' | 'income' | 'expense' | 'transfer'>('all')
   const [visibleCount, setVisibleCount] = useState(50)
 
-  const fetchTransactions = async () => {
-    try {
+  const loadTransactions = useCallback(async () => {
       // 1. Fetch all transactions
-      const { data: txData, error: txError } = await supabase
+      const [transactionResult, referenceTags] = await Promise.all([supabase
         .from('transactions')
-        .select('id, amount, description, created_at, from_account_id, to_account_id, tagged_profile_id, contact_id, category_id')
-        .order('created_at', { ascending: false })
+        .select('id, amount, fee_amount, description, created_at, from_account_id, to_account_id, tagged_profile_id, contact_id, category_id, savings_vault_movement_id')
+        .order('created_at', { ascending: false }), loadTransactionReferences()])
+      const { data: txData, error: txError } = transactionResult
+      const referencesByTransaction = new Map<string, ReturnType<typeof savedReferencePerson>[]>()
+      for (const row of referenceTags) referencesByTransaction.set(row.transaction_id, [...(referencesByTransaction.get(row.transaction_id) || []), savedReferencePerson(row)])
 
       if (txError) throw txError
-      if (!txData) return
+      if (!txData) return [] as Transaction[]
 
       // 2. Extract unique IDs to fetch related names in bulk
       const accountIds = new Set<string>()
@@ -73,6 +80,7 @@ export default function Ledger() {
           ? supabase.from('transaction_categories').select('id, name').in('id', Array.from(categoryIds))
           : Promise.resolve({ data: [], error: null }),
       ])
+      for(const result of [accountResult,profileResult,contactResult,categoryResult]) if(result.error) throw result.error
       accountResult.data?.forEach(a => nameMap[a.id] = a.name)
       profileResult.data?.forEach((p: { id: string; full_name: string | null; username: string | null }) => nameMap[p.id] = p.full_name || p.username || 'User')
       contactResult.data?.forEach(c => nameMap[c.id] = c.name)
@@ -83,7 +91,10 @@ export default function Ledger() {
         let type: 'income' | 'expense' | 'transfer' = 'transfer'
         let accountName = 'Unknown Account'
         
-        if (!tx.from_account_id) {
+        if (tx.savings_vault_movement_id) {
+          type = 'transfer'
+          accountName = tx.description || 'Savings vault movement'
+        } else if (!tx.from_account_id) {
           type = 'income'
           accountName = nameMap[tx.to_account_id] || accountName
         } else if (!tx.to_account_id) {
@@ -100,11 +111,13 @@ export default function Ledger() {
         return {
           id: tx.id,
           amount: Number(tx.amount),
+          charges: Number(tx.fee_amount || 0),
           description: tx.description,
           created_at: tx.created_at,
           type,
           accountName,
           taggedName,
+          references: referencesByTransaction.get(tx.id) || [],
           contactId: tx.contact_id,
           profileId: tx.tagged_profile_id,
           categoryId: tx.category_id,
@@ -112,17 +125,9 @@ export default function Ledger() {
         }
       })
 
-      setTransactions(formattedData)
-    } catch {
-      console.error('Could not load ledger entries')
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void fetchTransactions()
-  }, [])
+      return formattedData as Transaction[]
+  },[])
+  const {data:transactions=[],isLoading}=usePageSnapshot('ledger',loadTransactions)
 
   useEffect(() => {
     const type = searchParams.get('type')
@@ -137,11 +142,11 @@ export default function Ledger() {
     const searchLower = searchQuery.toLowerCase()
     const matchesSearch = 
       tx.description.toLowerCase().includes(searchLower) || 
-      (tx.taggedName && tx.taggedName.toLowerCase().includes(searchLower)) ||
+      (tx.taggedName && tx.taggedName.toLowerCase().includes(searchLower)) || (tx.references || []).some(person => person.name.toLocaleLowerCase().includes(searchLower)) ||
       tx.accountName.toLowerCase().includes(searchLower)
     
-    const contactMatch = !searchParams.get('contact_id') || tx.contactId === searchParams.get('contact_id')
-    const profileMatch = !searchParams.get('profile_id') || tx.profileId === searchParams.get('profile_id')
+    const contactMatch = !searchParams.get('contact_id') || tx.contactId === searchParams.get('contact_id') || (tx.references || []).some(person => person.kind === 'contact' && person.id === searchParams.get('contact_id'))
+    const profileMatch = !searchParams.get('profile_id') || tx.profileId === searchParams.get('profile_id') || (tx.references || []).some(person => person.kind === 'profile' && person.id === searchParams.get('profile_id'))
     const categoryMatch = !searchParams.get('category_id') || tx.categoryId === searchParams.get('category_id')
     return matchesFilter && matchesSearch && contactMatch && profileMatch && categoryMatch
   }), [transactions, filterType, searchQuery, searchParams])
@@ -233,6 +238,8 @@ export default function Ledger() {
                         </Link>
                       </>
                     )}
+                    {(tx.references || []).map(person => <Link key={`${person.kind}:${person.id}`} aria-label={`Reference: ${person.name}`} to={`/customers/${encodeURIComponent(person.id)}?kind=${person.kind}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--brand-tint)] px-2 py-1 text-xs text-[var(--ink)]"><User size={12} /><span className="break-words">{person.name}</span></Link>)}
+                    {tx.charges > 0 && <span className="text-xs text-[var(--muted)]">Interest / fees: {formatINR(tx.charges,2)}</span>}
                     {tx.categoryId && <><span className="text-slate-700 text-xs">â€¢</span><Link to={`/ledger?category_id=${encodeURIComponent(tx.categoryId)}&type=${encodeURIComponent(tx.type)}`} className="rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-500/20">{tx.categoryName || 'Category'}</Link></>}
                   </div>
                 </div>
@@ -240,7 +247,7 @@ export default function Ledger() {
 
               <div className="flex items-center sm:justify-end text-xl font-black ml-12 sm:ml-0">
                 <span className={tx.type === 'income' ? 'text-emerald-400' : tx.type === 'expense' ? 'text-rose-400' : 'text-slate-300'}>
-                  {tx.type === 'expense' ? '-' : tx.type === 'income' ? '+' : ''}₹{tx.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  {tx.type === 'expense' ? '-' : tx.type === 'income' ? '+' : ''}₹{<AnimatedNumber value={Number(tx.amount)} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} />}
                 </span>
               </div>
               

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from './supabase'
 import { createUserFeatureFlagCache } from './featureFlagCache'
+import { usePageOwnerId } from './pageData'
 
 export type OptionalFeature = 'budgets' | 'savings_goals' | 'shopping_lists' | 'calculators' | 'financial_health_score' | 'account_health'
 export type FeatureFlags = Partial<Record<OptionalFeature, boolean>>
@@ -26,8 +27,10 @@ async function fetchFeatureFlags(force = false): Promise<FeatureFlags> {
 }
 
 export function useOptionalFeatures() {
-  const [flags, setFlags] = useState<FeatureFlags>({})
-  const [loading, setLoading] = useState(true)
+  const ownerId = usePageOwnerId()
+  const [flags, setFlags] = useState<FeatureFlags>(() => ownerId ? featureCache.peek(ownerId) || {} : {})
+  const [loading, setLoading] = useState(() => !ownerId || !featureCache.peek(ownerId))
+  const authOwner = useRef(ownerId)
 
   useEffect(() => {
     let active = true
@@ -37,16 +40,22 @@ export function useOptionalFeatures() {
       try {
         const nextFlags = await fetchFeatureFlags(force)
         if (!active || revision !== requestRevision) return
-        setFlags(nextFlags)
+        setFlags(current => JSON.stringify(current) === JSON.stringify(nextFlags) ? current : nextFlags)
       } catch {
         console.warn('Could not load optional feature settings')
-        if (active && revision === requestRevision) setFlags({})
+        // Keep this owner's last loaded navigation while offline. Actual auth
+        // changes clear flags before loading, so another owner cannot inherit it.
       } finally {
         if (active && revision === requestRevision) setLoading(false)
       }
     }
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') {
+        const nextOwner = session?.user.id || null
+        // Supabase also emits SIGNED_IN when an existing tab regains focus.
+        // That is not an account change and must not blank every feature page.
+        if (event === 'SIGNED_IN' && nextOwner === authOwner.current) return
+        authOwner.current = nextOwner
         // Invalidate already-started reads immediately so they cannot restore
         // a previous account's navigation state after this auth event.
         requestRevision += 1
@@ -58,9 +67,11 @@ export function useOptionalFeatures() {
       }
     })
     const onChange = () => { featureCache.invalidate(); void load(true) }
+    const onFocus = () => { void load() }
     window.addEventListener('rr:features-changed', onChange)
+    window.addEventListener('focus', onFocus)
     void load()
-    return () => { active = false; requestRevision += 1; subscription.unsubscribe(); window.removeEventListener('rr:features-changed', onChange) }
+    return () => { active = false; requestRevision += 1; subscription.unsubscribe(); window.removeEventListener('rr:features-changed', onChange); window.removeEventListener('focus', onFocus) }
   }, [])
 
   return { flags, loading }

@@ -457,3 +457,13 @@ entrypoint = "./functions/manage-gemini-key/index.ts"
 verify_jwt = true
 import_map = "./functions/perry-summary/deno.json"
 entrypoint = "./functions/perry-summary/index.ts"
+
+[functions.manage-ai-connections]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/manage-ai-connections/index.ts"
+
+[functions.financial-advice]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/financial-advice/index.ts"

@@ -10,9 +10,12 @@ export type ParsedMessageCandidate = {
   accountSuffix: string
   source: 'sms' | 'notification'
   receivedAt: number
+  transactionReference?: string
+  messageFingerprint?: string
 }
 
 type MessagingIntakePlugin = {
+  setActiveOwner(options: { ownerId: string | null }): Promise<void>
   requestSmsPermissions(): Promise<{ granted: boolean }>
   checkSmsPermissions(): Promise<{ granted: boolean; enabled: boolean }>
   setSmsCaptureEnabled(options: { enabled: boolean }): Promise<void>
@@ -22,8 +25,8 @@ type MessagingIntakePlugin = {
   requestNotificationPermission(): Promise<{ granted: boolean }>
   checkNotificationPermission(): Promise<{ granted: boolean; enabled: boolean }>
   setReviewNotificationsEnabled(options: { enabled: boolean }): Promise<void>
-  getCandidates(): Promise<{ candidates: ParsedMessageCandidate[] }>
-  dismissCandidate(options: { id: string }): Promise<void>
+  getCandidates(options: { ownerId: string }): Promise<{ candidates: ParsedMessageCandidate[] }>
+  dismissCandidate(options: { id: string; ownerId: string }): Promise<void>
 }
 
 export const MessagingIntake = registerPlugin<MessagingIntakePlugin>('MessagingIntake')

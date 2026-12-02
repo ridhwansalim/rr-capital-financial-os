@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict'
+import {modelOption,cheapestModel,lowestReasoning,modelPrice} from '../functions/_shared/aiModelOptions.ts'
+const row=(id,prompt,completion,reasoning)=>modelOption({id,pricing:{prompt,completion},reasoning},'openrouter')
+const paid=row('paid','0.000001','0.000002',{supported_efforts:['low','high'],mandatory:true})
+const free=row('general/free','0','0',{mandatory:false})
+const code=row('coder-preview/free','0','0',{mandatory:false})
+const variable=row('router','-1','-1')
+assert.equal(cheapestModel([paid,code,free,variable]).id,free.id)
+assert.equal(cheapestModel([variable,{id:'legacy'}]),null)
+assert.equal(modelPrice(variable),'Price not published')
+assert.equal(modelPrice({id:'legacy'}),'Price not published')
+assert.equal(modelPrice(free),'Free model')
+assert.equal(lowestReasoning(paid),'low')
+assert.equal(lowestReasoning(free),'none')
+assert.deepEqual(row('mandatory','0','0',{supported_efforts:null,mandatory:true}).reasoning.efforts,['minimal','low','medium','high','xhigh','max'])
+assert.equal(row('no-metadata','0','0').reasoning,null)
+assert.equal(modelOption({id:'models/example'},'gemini').images,null)
+console.log('AI model options: nonnegative published prices, general/free defaults and advertised reasoning passed.')

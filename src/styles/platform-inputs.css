@@ -1,0 +1,41 @@
+/* Shared input behavior without changing the application's theme tokens. */
+input[type=number] {appearance:textfield;-moz-appearance:textfield;}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button {appearance:none;-webkit-appearance:none;margin:0;}
+.app-date-input {position:relative;display:block;min-width:0;width:100%;}
+:where(.app-date-input > input) {min-height:40px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);}
+.app-date-input > input {width:100%;min-width:0;padding-inline:8px 32px!important;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:normal;}
+.app-date-input > input::-webkit-calendar-picker-indicator {display:none;-webkit-appearance:none;}
+.app-date-calendar-button {position:absolute;z-index:2;right:4px;top:50%;transform:translateY(-50%);width:34px;height:34px;display:grid;place-items:center;color:var(--ink);border:0;border-radius:10px;background:transparent;}
+.app-date-calendar-button:hover {background:var(--brand-tint);}
+.app-date-calendar-button:disabled {opacity:.35;cursor:default;}
+.app-date-calendar-button:focus-visible {outline:2px solid var(--brand-primary);outline-offset:1px;}
+.cash-flow-date-field > .app-date-input {position:absolute;inset:0;}
+.cash-flow-date-field .app-date-input > input {padding-inline:28px!important;}
+.cash-flow-date-field .app-date-calendar-button {color:inherit;}
+.financial-modal--date-picker {width:min(360px,100%);}
+.app-calendar-body {padding:0 16px 16px;overflow-x:hidden;}
+.app-calendar-loading {min-height:260px;align-items:center;justify-content:center;}
+.app-calendar-body .rdp-root {--rdp-accent-color:var(--brand-primary);--rdp-accent-background-color:var(--brand-tint);--rdp-today-color:var(--brand-primary);--rdp-day-width:40px;--rdp-day-height:40px;color:var(--ink);width:100%;margin:0;}
+.app-calendar-body .rdp-months,.app-calendar-body .rdp-month {max-width:100%;width:100%;}
+.app-calendar-body .rdp-month_grid {width:100%;table-layout:fixed;}
+.app-calendar-body .rdp-day {height:40px;width:auto;}
+.app-calendar-body .rdp-day_button {height:36px;width:100%;border-radius:12px;font-size:13px;}
+.app-calendar-body .rdp-selected .rdp-day_button {background:var(--brand-primary);color:var(--on-brand,#fff);border-color:var(--brand-primary);}
+.app-calendar-body .rdp-day_button:hover:not(:disabled) {background:var(--brand-tint);color:var(--ink);}
+.app-calendar-body .rdp-dropdowns {gap:5px;font-size:14px;}
+.app-calendar-body .rdp-dropdown {min-height:36px;color:var(--ink);background:var(--surface-strong);}
+.app-calendar-body .rdp-chevron {fill:var(--brand-primary);}
+.app-calendar-dropdown {position:relative;display:inline-flex;align-items:center;z-index:5;}
+.app-calendar-dropdown-trigger {display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:2px 4px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:inherit;font-weight:700;}
+.app-calendar-dropdown-trigger svg {color:var(--brand-primary);}
+.app-calendar-dropdown-trigger:hover {background:var(--brand-tint);}
+.app-calendar-dropdown-list {position:absolute;top:calc(100% + 4px);left:0;z-index:10;width:104px;max-height:min(192px,30dvh);overflow-y:auto;overscroll-behavior-y:auto;scrollbar-width:none;-ms-overflow-style:none;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--surface-strong);color:var(--ink);box-shadow:0 8px 24px rgb(0 0 0 / .18);}
+.app-calendar-dropdown-list::-webkit-scrollbar {display:none;width:0;height:0;}
+.app-calendar-dropdown-list > button {display:block;width:100%;min-height:36px;padding:7px 12px;border:0;border-radius:8px;background:transparent;color:inherit;text-align:center;font:inherit;font-size:14px;font-variant-numeric:tabular-nums;}
+.app-calendar-dropdown-list > button:is(:hover,[data-active="true"]) {background:var(--brand-tint);}
+.app-calendar-dropdown-list > button[aria-selected="true"] {background:var(--brand-primary);color:var(--on-brand,#fff);font-weight:700;}
+.app-calendar-dropdown-list > button:disabled {opacity:.4;cursor:default;}
+.app-page-header .app-eyebrow {color:color-mix(in srgb,var(--brand-primary) 40%,var(--ink));font-weight:700;}
+@media(max-width:380px){.app-calendar-body{padding-inline:10px;}.app-calendar-body .rdp-day_button{height:32px;}.app-calendar-body .rdp-day{height:34px;}}
+
+.app-calendar-month-list {width:136px;}

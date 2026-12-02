@@ -1,7 +1,13 @@
+import AIConnectionsPanel from '../components/AIConnectionsPanel'
+import SettingsWorkspace, { SettingsPanel } from '../components/SettingsWorkspace'
+import AppSelect from '../components/ui/AppSelect'
+import { registerBrowserPasskey, uniqueRegisteredCredentials } from '../lib/webauthn'
+import FinancialModal from '../components/ui/FinancialModal'
+import ModalChangeText from '../components/ui/ModalChangeText'
 import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Settings as SettingsIcon, Search, User, Key, Lock, RotateCcw, Trash2, Loader2, Palette, Bot, Info, Fingerprint, Plus, Laptop, Smartphone, LogOut, Sun, Moon, RefreshCw, Download, ArrowLeftRight, ArrowRight, LayoutGrid, X, ArrowUp, ArrowDown, Check } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { Settings as SettingsIcon, Search, User, Key, Lock, RotateCcw, Trash2, Loader2, Palette, Bot, Info, Fingerprint, Plus, Laptop, Smartphone, LogOut, Sun, Moon, RefreshCw, Download, ArrowLeftRight, ArrowRight, ArrowUp, ArrowDown, Check } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { formatIndiaDate } from '../lib/financeDate'
 import { normalizeThemeMode, useTheme } from '../components/ThemeProvider'
@@ -14,7 +20,7 @@ import PageHeader from '../components/PageHeader'
 import { currentRelease, type ReleaseNotes } from '../lib/releaseNotes'
 import LiquidSwitch from '../components/ui/LiquidSwitch'
 import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
-import { getExpandedCapBounds } from '../components/ui/liquidGlassCapGeometry'
+import { getCapBounds } from '../components/ui/liquidGlassCapGeometry'
 import { liquidGlassItemProps } from '../components/ui/liquidGlassSwitcherItem'
 import { ROUTE_REGISTRY, SETTINGS_GROUPS } from '../lib/routeRegistry'
 import { useWorkspaceLayoutContext } from '../lib/workspaceLayoutContext'
@@ -43,11 +49,6 @@ function isAppVersionManifest(value: unknown): value is AppVersionManifest {
     && typeof manifest.apkUrl === 'string'
 }
 
-// WebAuthn Helper to encode hardware keys
-const arrayBufferToBase64 = (buffer: ArrayBuffer) => {
-  return btoa(String.fromCharCode(...new Uint8Array(buffer)))
-}
-
 export default function Settings() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -63,7 +64,6 @@ export default function Settings() {
   const { flags: featureFlags } = useOptionalFeatures()
   const workspace = useWorkspaceLayoutContext()
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return
     let active = true
     void getNativeLauncherIcon().then(icon => {
       if (!active) return
@@ -86,7 +86,9 @@ export default function Settings() {
       setLauncherIcon(activeIcon)
       localStorage.setItem('rr-capital-app-icon', activeIcon)
       const title = activeIcon === 'system' ? 'System Default' : activeIcon === 'dark' ? 'Dark Inverted' : activeIcon === 'cream' ? 'Classic Cream' : 'Minimalist'
-      setLauncherIconMessage(`${title} icon applied.`)
+      setLauncherIconMessage(isNativeRuntime
+        ? 'Launcher icon updated. (Return to Home Screen to view changes)'
+        : `${title} icon applied.`)
     } catch (error) {
       setLauncherIconMessage(safeCaughtErrorMessage(error, 'Could not change the app icon.'))
     } finally {
@@ -210,39 +212,7 @@ export default function Settings() {
 
   useEffect(() => {
     if (location.pathname !== '/settings') return
-    const params = new URLSearchParams(location.search)
-    const deepLinkSection = params.get('section') || params.get('tab')
-    const targetId = deepLinkSection === 'updates' ? 'app-updates'
-      : deepLinkSection === 'appearance' ? 'settings-appearance'
-        : deepLinkSection === 'security' ? 'settings-security' : null
-    if (!targetId) return
-
-    let target: HTMLElement | null = null
-    let attempts = 0
-    let pulseTimer = 0
-    let scrollTimer = 0
-    const revealTarget = () => {
-      target = document.getElementById(targetId)
-      if (!target) {
-        if (attempts++ < 20) scrollTimer = window.setTimeout(revealTarget, 120)
-        return
-      }
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      target.classList.add('settings-anchor-target-pulse')
-      pulseTimer = window.setTimeout(() => target?.classList.remove('settings-anchor-target-pulse'), 2100)
-    }
-    scrollTimer = window.setTimeout(revealTarget, 220)
-
-    return () => {
-      window.clearTimeout(scrollTimer)
-      if (pulseTimer) window.clearTimeout(pulseTimer)
-      target?.classList.remove('settings-anchor-target-pulse')
-    }
-  }, [location.pathname, location.search])
-
-  useEffect(() => {
-    if (location.pathname !== '/settings') return
-    if (new URLSearchParams(location.search).get('section') === 'navbar') setNavbarModalOpen(true)
+    if (['navbar', 'navigation'].includes(new URLSearchParams(location.search).get('section') || '')) setNavbarModalOpen(true)
   }, [location.pathname, location.search])
 
   const checkForAppUpdate = async () => {
@@ -294,17 +264,23 @@ export default function Settings() {
   const [isLoading, setIsLoading] = useState(true)
   const [isSavingProfile, setIsSavingProfile] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
+  const [isRegisteringPasskey, setIsRegisteringPasskey] = useState(false)
+  const [passkeyMessage, setPasskeyMessage] = useState('')
+  const [editingPasskey, setEditingPasskey] = useState<string | null>(null)
+  const [passkeyDraftName, setPasskeyDraftName] = useState('')
+  const passkeyController = useRef<AbortController | null>(null)
+  const passkeyOwner = useRef(userId)
+  passkeyOwner.current = userId
+  useEffect(() => {
+    setIsRegisteringPasskey(false); setPasskeyMessage('')
+    return () => { passkeyController.current?.abort() }
+  }, [userId])
   const [telegramToken, setTelegramToken] = useState('')
   const [telegramLinkError, setTelegramLinkError] = useState('')
   const [telegramWebhookWarning, setTelegramWebhookWarning] = useState('')
   const [telegramBusy, setTelegramBusy] = useState(false)
   const [telegramLinked, setTelegramLinked] = useState<boolean | null>(null)
   const [telegramExpiresAt, setTelegramExpiresAt] = useState(0)
-  const [geminiKeyDraft, setGeminiKeyDraft] = useState('')
-  const [geminiKeyConfigured, setGeminiKeyConfigured] = useState(false)
-  const [geminiStatusLoading, setGeminiStatusLoading] = useState(true)
-  const [geminiKeyBusy, setGeminiKeyBusy] = useState(false)
-  const [geminiKeyMessage, setGeminiKeyMessage] = useState('')
 
   const [defaultProfile] = useState(() => ({
     full_name: '',
@@ -345,7 +321,7 @@ export default function Settings() {
     const scaleX = actions.offsetWidth > 0 ? actionsRect.width / actions.offsetWidth : 1
     const targetX = (targetRect.left - actionsRect.left) / (scaleX || 1)
     const targetWidth = targetRect.width / (scaleX || 1)
-    const cap = getExpandedCapBounds(actions.offsetWidth, targetX, targetWidth)
+    const cap = getCapBounds(actions.offsetWidth, targetX, targetWidth)
     actions.style.setProperty('--cap-x', `${cap.x}px`)
     actions.style.setProperty('--cap-w', `${cap.width}px`)
     actions.dataset.capPositioned = 'true'
@@ -421,24 +397,13 @@ export default function Settings() {
         if (user) {
           setUserId(user.id)
           setGuidedHelpState(isGuidedHelpEnabled(user.id))
-          // Profile data gates the page. Gemini status does not, so let it resolve in
-          // the background instead of adding another mobile-network round trip.
-          void supabase.functions.invoke('manage-gemini-key', { body: { action: 'status' } })
-            .then(({ data: keyStatus, error }) => {
-              if (error) throw error
-              setGeminiKeyConfigured(keyStatus?.configured === true)
-            })
-            .catch(() => console.warn('Could not check Gemini key status'))
-            .finally(() => setGeminiStatusLoading(false))
-
-          const [{ data }, { data: linkedStatus, error: linkedStatusError }] = await Promise.all([
-            supabase.from('profiles').select('full_name, username, theme_mode, theme_accent, ai_model, ai_persona, is_biometric_enabled, registered_devices').eq('id', user.id).single(),
-            supabase.rpc('get_telegram_link_status'),
-          ])
-          setTelegramLinked(linkedStatusError ? null : linkedStatus === true)
+          void supabase.rpc('get_telegram_link_status').then(({data:linkedStatus,error})=>{
+            setTelegramLinked(error ? null : linkedStatus===true)
+          })
+          const { data } = await supabase.from('profiles').select('full_name, username, theme_mode, theme_accent, ai_model, ai_persona, is_biometric_enabled, registered_devices').eq('id', user.id).single()
           if (data) {
             const themeMode = normalizeThemeMode(data.theme_mode)
-            const uniqueDevices = Array.from(new Map((data.registered_devices || []).map((device: any) => [device.id, device])).values())
+            const uniqueDevices = uniqueRegisteredCredentials(data.registered_devices)
             const loadedProfile = { ...defaultProfile, ...data, theme_mode: themeMode, registered_devices: uniqueDevices }
             setOriginalProfile(loadedProfile)
             setDraftProfile(loadedProfile)
@@ -515,7 +480,6 @@ export default function Settings() {
     }
   }
 
-  useModalBack(isProfileModified, () => navigate(-1), true, 'You have unsaved settings. Leave and discard them?')
 
   useEffect(() => {
     if (!isProfileModified) return
@@ -524,7 +488,7 @@ export default function Settings() {
       const anchor = event.target.closest('a[href]') as HTMLAnchorElement | null
       if (!anchor || anchor.target || anchor.hasAttribute('download')) return
       const target = new URL(anchor.href, window.location.href)
-      if (target.origin !== window.location.origin) return
+      if (target.origin !== window.location.origin || target.pathname === '/settings') return
       if (!window.confirm('You have unsaved settings. Leave and discard them?')) {
         event.preventDefault()
         event.stopImmediatePropagation()
@@ -554,6 +518,11 @@ export default function Settings() {
     let nativeBiometryWriteCompleted = false
     try {
       if (!userId) throw new Error('No user found')
+      if (draftProfile.is_biometric_enabled && !hasAppPinConfigured()) {
+        alert('Set an app PIN before enabling biometrics. It is needed if biometric verification is cancelled or fails.')
+        window.dispatchEvent(new CustomEvent('rr:settings-focus', {detail:{category:'security',target:'settings-app-pin'}}))
+        return
+      }
       if (Capacitor.isNativePlatform() && draftProfile.is_biometric_enabled && !nativeBiometryVerified && !(await isBiometricEnabledForOwner(userId))) {
         alert('Confirm this device’s biometrics before saving Biometric Unlock.')
         return
@@ -570,7 +539,6 @@ export default function Settings() {
         theme_mode: draftProfile.theme_mode,
         theme_accent: draftProfile.theme_accent,
         ai_model: draftProfile.ai_model,
-        ai_persona: draftProfile.ai_persona,
         is_biometric_enabled: draftProfile.is_biometric_enabled,
         registered_devices: draftProfile.registered_devices
       }
@@ -595,42 +563,6 @@ export default function Settings() {
     }
   }
 
-  const saveGeminiKey = async () => {
-    setGeminiKeyBusy(true)
-    setGeminiKeyMessage('')
-    try {
-      const { data, error } = await supabase.functions.invoke('manage-gemini-key', {
-        body: { action: 'save', apiKey: geminiKeyDraft.trim() },
-      })
-      if (error) throw error
-      if (data?.configured !== true) throw new Error(data?.error || 'Could not save your Gemini key.')
-      setGeminiKeyConfigured(true)
-      setGeminiKeyDraft('')
-      setGeminiKeyMessage('Your key is encrypted in Supabase Vault and ready for receipt scans.')
-    } catch (error) {
-      setGeminiKeyMessage(safeCaughtErrorMessage(error, 'Could not save your Gemini key. Check the key and try again.'))
-    } finally {
-      setGeminiKeyBusy(false)
-    }
-  }
-
-  const removeGeminiKey = async () => {
-    setGeminiKeyBusy(true)
-    setGeminiKeyMessage('')
-    try {
-      const { data, error } = await supabase.functions.invoke('manage-gemini-key', { body: { action: 'delete' } })
-      if (error) throw error
-      if (data?.configured !== false) throw new Error(data?.error || 'Could not remove your Gemini key.')
-      setGeminiKeyConfigured(false)
-      setGeminiKeyDraft('')
-      setGeminiKeyMessage('Your Gemini key has been removed.')
-    } catch (error) {
-      setGeminiKeyMessage(safeCaughtErrorMessage(error, 'Could not remove your Gemini key. Try again.'))
-    } finally {
-      setGeminiKeyBusy(false)
-    }
-  }
-
   const toggleBudgets = async () => {
     const enabled = !featureFlags.budgets
     if (enabled && !window.confirm('Enable budgets? This stores private budget envelopes and compares them with your categorized completed expenses. It will not create entries, move money, or block transactions.')) return
@@ -646,16 +578,6 @@ export default function Settings() {
     if (enabled && !window.confirm('Enable read-only calculators? They use values you enter, save no scenarios, and never create or change financial records.')) return
     setFeatureBusy(true); setFeatureError('')
     try { await setOptionalFeature('calculators', enabled) }
-    catch (error) { setFeatureError(safeCaughtErrorMessage(error, 'Could not update this feature setting. Try again.')) }
-    finally { setFeatureBusy(false) }
-  }
-
-  const toggleSavingsGoals = async () => {
-    const enabled = !featureFlags.savings_goals
-    if (enabled && !window.confirm('Enable savings goals? Goals and contributions are private planning records only. They will not link to transactions, affect account balances, or move money.')) return
-    if (!enabled && !window.confirm('Turn savings goals off? Your goals and contributions will be kept and return if you enable this module again.')) return
-    setFeatureBusy(true); setFeatureError('')
-    try { await setOptionalFeature('savings_goals', enabled) }
     catch (error) { setFeatureError(safeCaughtErrorMessage(error, 'Could not update this feature setting. Try again.')) }
     finally { setFeatureBusy(false) }
   }
@@ -760,46 +682,43 @@ export default function Settings() {
 
   // --- HARDWARE WEBAUTHN REGISTRATION ---
   const registerNewDevice = async () => {
-    try {
-      if (!window.PublicKeyCredential) {
-        alert("This browser does not support device screen-lock authentication.")
-        return
-      }
-
-      const challenge = window.crypto.getRandomValues(new Uint8Array(32))
-      const cred = await navigator.credentials.create({
-        publicKey: {
-          challenge,
-          rp: { name: "RR Capital" },
-          user: {
-            id: window.crypto.getRandomValues(new Uint8Array(16)),
-            name: draftProfile.username || "user",
-            displayName: draftProfile.full_name || "User"
-          },
-          pubKeyCredParams: [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }],
-          authenticatorSelection: { userVerification: "required", authenticatorAttachment: "platform" },
-          timeout: 60000,
-          attestation: "none"
-        }
-      }) as PublicKeyCredential
-
-      if (cred) {
-        const rawId = arrayBufferToBase64(cred.rawId)
-        const deviceName = prompt("Name this device (e.g., iPhone 15, Macbook Pro):") || "Unknown Device"
-        
-        const existingDevices = draftProfile.registered_devices || []
-        if (existingDevices.some((device: { id: string }) => device.id === rawId)) {
-          alert('This device is already registered.')
-          return
-        }
-        const newDevice = { id: rawId, name: deviceName, added_at: new Date().toISOString() }
-        const updatedDevices = [...existingDevices, newDevice]
-        
-        setDraftProfile({ ...draftProfile, registered_devices: updatedDevices })
-      }
-    } catch {
-      alert('Biometric registration failed. Check your device settings and try again.')
+    if (!userId || passkeyController.current) return
+    if (!hasAppPinConfigured()) {
+      alert('Set an app PIN before registering biometrics.')
+      window.dispatchEvent(new CustomEvent('rr:settings-focus', {detail:{category:'security',target:'settings-app-pin'}}))
+      return
     }
+    const owner = userId
+    const controller = new AbortController()
+    passkeyController.current = controller
+    setIsRegisteringPasskey(true); setPasskeyMessage('')
+    try {
+      const device = await registerBrowserPasskey(owner, draftProfile.username, draftProfile.full_name, draftProfile.registered_devices, controller.signal)
+      const { data, error } = await supabase.auth.getSession()
+      if (controller.signal.aborted || passkeyOwner.current !== owner) return
+      if (error || data.session?.user.id !== owner) throw new Error('Sign in again before registering a passkey.')
+      if (!hasAppPinConfigured()) throw new Error('Set an app PIN before keeping this passkey registration.')
+      if (controller.signal.aborted || passkeyOwner.current !== owner) return
+      setDraftProfile(current => ({ ...current, registered_devices: uniqueRegisteredCredentials([...current.registered_devices, { ...device, name: device.provider_name || 'Passkey' }]) }))
+      setPasskeyMessage('Passkey added. Save your changes to finish registration.')
+    } catch (cause) {
+      if (controller.signal.aborted || passkeyOwner.current !== owner) return
+      if (cause instanceof DOMException && cause.name === 'InvalidStateError') setPasskeyMessage('This authenticator is already registered. Use its existing passkey or choose another provider.')
+      else if (cause instanceof DOMException && cause.name === 'NotAllowedError') setPasskeyMessage('Registration was cancelled or this authenticator was unavailable. No passkey was added.')
+      else setPasskeyMessage(safeCaughtErrorMessage(cause,'Passkey registration could not be completed.'))
+    } finally {
+      if (passkeyController.current === controller) {
+        passkeyController.current = null
+        if (passkeyOwner.current === owner) setIsRegisteringPasskey(false)
+      }
+    }
+  }
+
+  const savePasskeyName = () => {
+    const name = passkeyDraftName.trim().slice(0,80)
+    if (!name || !editingPasskey) return
+    setDraftProfile(current => ({ ...current, registered_devices: current.registered_devices.map(device => device.id === editingPasskey ? {...device,name} : device) }))
+    setEditingPasskey(null)
   }
 
   const removeDevice = (deviceId: string) => {
@@ -809,12 +728,9 @@ export default function Settings() {
 
   const toggleAutoLock = async () => {
     const newVal = !autoLock
-    const savedDevices = JSON.parse(localStorage.getItem('financial_os_devices') || '[]')
-    const hasSavedBiometric = Capacitor.isNativePlatform()
-      ? Boolean(userId && await isBiometricEnabledForOwner(userId))
-      : localStorage.getItem('financial_os_bio_enabled') === 'true' && savedDevices.length > 0
-    if (newVal && !hasPinConfigured && !hasSavedBiometric) {
-      alert('Set a four-digit app PIN, or save Biometric / FaceID Lock with a registered device first.')
+    if (newVal && !hasAppPinConfigured()) {
+      alert('Set a four-digit app PIN before enabling Auto-Lock.')
+      window.dispatchEvent(new CustomEvent('rr:settings-focus', {detail:{category:'security',target:'settings-app-pin'}}))
       return
     }
     setAutoLock(newVal)
@@ -834,12 +750,20 @@ export default function Settings() {
   }
 
   const clearAppPin = async () => {
-    const savedDevices = JSON.parse(localStorage.getItem('financial_os_devices') || '[]')
-    const hasSavedBiometric = Capacitor.isNativePlatform()
-      ? Boolean(userId && await isBiometricEnabledForOwner(userId))
-      : localStorage.getItem('financial_os_bio_enabled') === 'true' && savedDevices.length > 0
-    if (autoLock && !hasSavedBiometric) {
-      alert('Disable Auto-Lock or enable a registered device screen lock before removing the PIN.')
+    if (draftProfile.is_biometric_enabled || originalProfile.is_biometric_enabled || localStorage.getItem('financial_os_bio_enabled') === 'true') {
+      alert('Turn off Biometric / FaceID Lock and save that change before removing its fallback PIN.')
+      return
+    }
+    if (Capacitor.isNativePlatform()) {
+      try {
+        if (userId && await isBiometricEnabledForOwner(userId)) {
+          alert('Turn off Biometric / FaceID Lock and save that change before removing its fallback PIN.')
+          return
+        }
+      } catch { alert('Could not verify biometric settings. Please retry before removing the PIN.'); return }
+    }
+    if (autoLock) {
+      alert('Disable Auto-Lock before removing the PIN.')
       return
     }
     await removeAppPin()
@@ -848,6 +772,11 @@ export default function Settings() {
   }
 
   const setBiometricEnabled = async (enabled: boolean) => {
+    if (enabled && !hasAppPinConfigured()) {
+      alert('Set an app PIN before enabling biometrics. It is needed if biometric verification is cancelled or fails.')
+      window.dispatchEvent(new CustomEvent('rr:settings-focus', {detail:{category:'security',target:'settings-app-pin'}}))
+      return
+    }
     if (enabled && Capacitor.isNativePlatform()) {
       try {
         const availability = await checkBiometricAvailability()
@@ -879,13 +808,6 @@ export default function Settings() {
     )
   }
 
-  const query = searchQuery.toLowerCase()
-  const showProfile = 'profile name username identity'.includes(query) || query === ''
-  const showAppearance = 'theme appearance color dark light'.includes(query) || query === ''
-  const showIntegration = 'ai key openai gemini claude chatgpt integration telegram bot'.includes(query) || query === ''
-  const showSecurity = 'security lock auto password biometric danger delete pin time faceid touchid'.includes(query) || query === ''
-  const showModules = 'optional features modules budgets envelopes planning calculators guided help tips savings goals shopping lists account health minimum balance due date credit financial wellness score'.includes(query) || query === ''
-  const settingsSections = workspace.settingsSections
   const editorKey = navbarEditorViewport === 'mobile' ? 'mobileSelectedUrls' : 'desktopSelectedUrls'
   const editorLimit = navbarEditorViewport === 'mobile' ? 3 : 10
   const editorSelected = workspace.navbarLayout[editorKey]
@@ -920,57 +842,33 @@ export default function Settings() {
   }
 
   return (
-    <div className="page-shell w-full max-w-7xl mx-auto animate-in fade-in duration-300 pb-32">
+    <div className="settings-page page-shell w-full max-w-7xl mx-auto animate-in fade-in duration-300 pb-32">
       
-      <PageHeader title="Settings" description="Manage your identity, integrations, and security." icon={<SettingsIcon className="text-emerald-400" />} action={<div className="relative w-full md:w-72">
+      <PageHeader actionInToolbar title="Settings" description="Manage your identity, integrations, and security." icon={<SettingsIcon className="text-emerald-400" />} action={<div className="relative w-full md:w-72">
           <Search className="w-5 h-5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <input 
             type="text" 
             placeholder="Search settings..." 
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-500/50 transition-colors placeholder:text-slate-500"
+            aria-label="Search settings" className="w-full bg-[var(--surface-soft)] text-[var(--ink)] border border-[var(--line)] rounded-xl pl-10 pr-4 py-3 text-sm outline-none focus:border-[var(--brand-primary)] transition-colors placeholder:text-[var(--muted)]"
           />
         </div>} actionClassName="md:w-72" />
 
-      <section className="surface-panel mb-6 rounded-3xl p-5 md:p-7" aria-labelledby="workspace-launcher-title">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><LayoutGrid className="h-5 w-5" /></span><div><h2 id="workspace-launcher-title" className="text-lg font-bold">Workspace & modules</h2><p className="mt-1 text-sm text-[var(--muted)]">Your Settings pages are grouped by purpose. Move any page to the navbar whenever you need faster access.</p></div></div>
-          <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface-soft)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[.12em] text-[var(--muted)]">{workspace.isMobile ? 'Mobile layout' : 'Desktop layout'}</span>
-        </div>
-        {settingsSections.length ? <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {settingsSections.map(section => <section key={section.group} className="rounded-2xl border border-[var(--line)] bg-[var(--surface-soft)] p-4" aria-label={section.group}>
-            <h3 className="text-xs font-bold uppercase tracking-[.12em] text-[var(--muted)]">{section.group}</h3>
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {section.routes.map(route => <div key={route.path} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface-card)] p-3">
-                <Link to={route.path} className="flex min-w-0 flex-1 items-center gap-2.5 text-sm font-semibold text-[var(--ink)] hover:text-[var(--brand-primary-active)]"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><route.icon className="h-4 w-4" /></span><span className="truncate">{route.title}</span></Link>
-              </div>)}
-            </div>
-          </section>)}
-        </div> : <p className="mt-5 rounded-2xl border border-dashed border-[var(--line)] px-4 py-5 text-sm text-[var(--muted)]">All available pages are currently on your navbar. Use the layout controls below to move a page back here.</p>}
-      </section>
-
-      <button type="button" onClick={() => setNavbarModalOpen(true)} className="surface-panel mb-6 flex w-full items-center gap-4 rounded-2xl p-4 text-left transition-colors hover:bg-[var(--surface-strong)] sm:p-5" aria-haspopup="dialog">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><ArrowLeftRight className="h-5 w-5" /></span>
-        <span className="min-w-0 flex-1"><span className="block font-semibold">Customize Navbar Layout</span><span className="mt-1 block text-sm text-[var(--muted)]">{workspace.navbarLayout.mobileSelectedUrls.length}/3 mobile slots · {workspace.navbarLayout.desktopSelectedUrls.length}/10 desktop slots</span></span>
-        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-      </button>
-
-      {navbarModalOpen && createPortal(<div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 p-3 backdrop-blur-sm sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) setNavbarModalOpen(false) }}>
-        <section role="dialog" aria-modal="true" aria-labelledby="navbar-customization-title" className="surface-panel flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--line)] shadow-2xl">
-          <header className="shrink-0 border-b border-[var(--line)]"><div className="flex items-start gap-3 p-4 sm:p-5"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><LayoutGrid className="h-5 w-5" /></span><div className="min-w-0 flex-1"><h2 id="navbar-customization-title" className="text-lg font-bold">Customize Navbar Layout</h2><p className="mt-1 text-sm text-[var(--muted)]">Choose pages and set their order. Dashboard, Add, and Settings stay fixed.</p></div><button type="button" aria-label="Close navbar customization" onClick={() => setNavbarModalOpen(false)} className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[var(--muted)] hover:bg-[var(--surface-strong)] hover:text-[var(--ink)]"><X className="h-4 w-4" /></button></div>
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5"><LiquidGlassSwitcher activeKey={navbarEditorViewport} label="Navbar viewport layout" role="tablist" className="app-modal-liquid-switcher navbar-viewport-switcher inline-flex items-center">
+      {navbarModalOpen && <FinancialModal title="Customize navigation shortcuts" description="Choose mobile dock and desktop shortcuts." eyebrow="Navigation" onClose={() => setNavbarModalOpen(false)} closeLabel="Close navigation customization" className="financial-modal--navigation" motionKey={navbarEditorViewport}>
+          <div className="fm-body">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5"><LiquidGlassSwitcher activeKey={navbarEditorViewport} label="Navigation shortcut layout" role="tablist" className="app-modal-liquid-switcher navbar-viewport-switcher inline-flex items-center">
             {(['mobile', 'desktop'] as const).map(viewport => {
               const selectedCount = workspace.navbarLayout[viewport === 'mobile' ? 'mobileSelectedUrls' : 'desktopSelectedUrls'].length
               const visibleCount = viewport === 'mobile' ? selectedCount : Math.min(selectedCount, workspace.desktopCapacity)
               const slotLimit = viewport === 'mobile' ? 3 : workspace.desktopCapacity
               return <button key={viewport} id={`navbar-${viewport}-tab`} type="button" role="tab" aria-selected={navbarEditorViewport === viewport} aria-controls="navbar-editor-panel" onClick={() => setNavbarEditorViewport(viewport)} {...liquidGlassItemProps(viewport, navbarEditorViewport === viewport, 'min-h-10 flex-1 justify-center gap-2 px-2 text-center text-xs font-semibold')}>
-                {viewport === 'mobile' ? <Smartphone className="h-4 w-4" /> : <Laptop className="h-4 w-4" />}<span>{viewport === 'mobile' ? 'Mobile' : 'Desktop'}</span><span aria-label={viewport === 'mobile' ? `${selectedCount} of 3 mobile slots selected` : `${visibleCount} of ${slotLimit} desktop slots visible; ${selectedCount} of 10 saved`} className="navbar-viewport-switcher__count">{visibleCount} / {slotLimit}</span>
+                {viewport === 'mobile' ? <Smartphone className="h-4 w-4" /> : <Laptop className="h-4 w-4" />}<span>{viewport === 'mobile' ? 'Mobile dock' : 'Desktop quick access'}</span><span aria-label={viewport === 'mobile' ? `${selectedCount} of 3 mobile shortcuts selected` : `${visibleCount} of ${slotLimit} desktop shortcuts visible; ${selectedCount} of 10 saved`} className="navbar-viewport-switcher__count"><ModalChangeText text={`${visibleCount} / ${slotLimit}`}/></span>
               </button>
             })}
-          </LiquidGlassSwitcher><span className="text-right text-xs text-[var(--muted)]">{workspace.isMobile ? 'Current viewport · Mobile' : 'Current viewport · Desktop'}<br /><strong className="text-[var(--ink)]">{editorSelected.length}/{editorLimit} saved · {navbarEditorViewport === 'mobile' ? editorSelected.length : Math.min(editorSelected.length, workspace.desktopCapacity)}/{navbarEditorViewport === 'mobile' ? 3 : workspace.desktopCapacity} visible</strong></span></div></header>
-          <div id="navbar-editor-panel" role="tabpanel" aria-labelledby={`navbar-${navbarEditorViewport}-tab`} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
-            <div className="mb-4 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] px-3 py-2 text-xs leading-5 text-[var(--muted)]">{navbarEditorViewport === 'mobile' ? 'Fixed order: Dashboard · page · Add · page · page. Select up to 3 pages. Settings and Notifications are in the header.' : `Dashboard and Settings are fixed at the ends. Save up to 10 pages; ${workspace.desktopCapacity} custom slots fit this viewport. Trailing pages stay saved and return when more space is available.`}</div>
+          </LiquidGlassSwitcher><span className="text-right text-xs text-[var(--muted)]">{workspace.isMobile ? 'Current viewport · Mobile' : 'Current viewport · Desktop'}<br /><strong className="text-[var(--ink)]"><ModalChangeText text={`${editorSelected.length}/${editorLimit} saved - ${navbarEditorViewport === 'mobile' ? editorSelected.length : Math.min(editorSelected.length, workspace.desktopCapacity)}/${navbarEditorViewport === 'mobile' ? 3 : workspace.desktopCapacity} visible`}/></strong></span></div>
+          <div id="navbar-editor-panel" role="tabpanel" aria-labelledby={`navbar-${navbarEditorViewport}-tab`} className="min-w-0">
+            <div className="mb-4 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] px-3 py-2 text-xs leading-5 text-[var(--muted)]"><ModalChangeText text={navbarEditorViewport === 'mobile' ? 'Fixed order: Dashboard · page · Add · page · page. Select up to 3 pages. Settings and Notifications are in the header.' : 'Save up to 10 desktop shortcuts. They stay in your chosen order in the sidebar; All pages always contains the other enabled modules.'}/></div>
             <div className="space-y-5">{SETTINGS_GROUPS.map(group => {
               const routes = availableNavbarRoutes.filter(route => route.settingsGroup === group)
               if (!routes.length) return null
@@ -979,15 +877,15 @@ export default function Settings() {
                 const selected = index >= 0
                 const locked = !selected && editorSelected.length >= editorLimit
                 return <div key={route.path} className={`flex min-w-0 items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface-card)] p-3 ${locked ? 'opacity-55' : ''}`}>
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><route.icon className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{route.title}{route.optionalFeature ? ' Â· Optional' : ''}</p><p className="truncate text-xs text-[var(--muted)]">{selected ? `Navbar position ${index + 1}` : route.settingsGroup}</p></div>
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><route.icon className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{route.title}{route.optionalFeature ? ' · Optional' : ''}</p><p className="truncate text-xs text-[var(--muted)]"><ModalChangeText text={selected ? `Navbar position ${index + 1}` : route.settingsGroup}/></p></div>
                   {selected && <div className="flex shrink-0 items-center"><button type="button" aria-label={`Move ${route.title} up`} disabled={index === 0} onClick={() => moveNavbarRoute(route.path, -1)} className="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-strong)] disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button><button type="button" aria-label={`Move ${route.title} down`} disabled={index === editorSelected.length - 1} onClick={() => moveNavbarRoute(route.path, 1)} className="grid h-8 w-8 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-strong)] disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button></div>}
-                  <LiquidSwitch label={`Show ${route.title} in ${navbarEditorViewport} navbar`} checked={selected} disabled={locked} onCheckedChange={checked => toggleNavbarRoute(route.path, checked)} />
+                  <LiquidSwitch label={`Show ${route.title} in ${navbarEditorViewport === 'mobile' ? 'mobile dock' : 'desktop quick access'}`} checked={selected} disabled={locked} onCheckedChange={checked => toggleNavbarRoute(route.path, checked)} />
                 </div>
               })}</div></section>
             })}</div>
           </div>
-        </section>
-      </div>, document.body)}
+        </div><footer className="fm-footer"><button type="button" onClick={() => setNavbarModalOpen(false)}>Done</button></footer>
+      </FinancialModal>}
 
       {createPortal(
         <div
@@ -1037,7 +935,7 @@ export default function Settings() {
               onPointerMove={() => moveUnsavedCap(1)}
               onFocus={() => moveUnsavedCap(1)}
               onClick={handleSaveProfile}
-              disabled={isSavingProfile}
+              disabled={isSavingProfile || isRegisteringPasskey}
             >
               {isSavingProfile ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Saving" /> : 'Save All Changes'}
             </button>
@@ -1046,15 +944,9 @@ export default function Settings() {
         document.body
       )}
 
-      <div className="space-y-6">
+      <SettingsWorkspace query={searchQuery} onQueryChange={setSearchQuery} dirty={isProfileModified} modalOpen={navbarModalOpen}>
 
-        <div className="mb-4 rounded-xl border border-emerald-400/40 bg-emerald-500/20 p-2 text-xs font-bold text-emerald-400 shadow-[0_0_24px_rgba(16,185,129,0.4)] animate-pulse">
-          CURRENT RUNTIME: {isNativeRuntime ? 'NATIVE ANDROID APK' : 'WEB PWA'} | BUILD 20261014
-        </div>
-
-        <NativeMessagingIntake />
-
-        <section id="app-updates" className="surface-panel scroll-mt-20 rounded-3xl p-6 md:p-8">
+        <SettingsPanel category="updates"><section id="app-updates" className="surface-panel scroll-mt-20 rounded-3xl p-6 md:p-8">
           {isNativeRuntime ? <>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex items-start gap-3">
@@ -1099,7 +991,8 @@ export default function Settings() {
           <div className="mt-5 border-t border-[var(--line)] pt-4"><p className="text-sm font-semibold">Latest release - {releaseInfo.version}</p><p className="mt-1 text-sm leading-6 text-[var(--muted)]">{releaseInfo.brief}</p><button type="button" aria-expanded={showReleaseDetails} onClick={() => setShowReleaseDetails(value => !value)} className="mt-3 text-sm font-semibold text-[var(--brand-primary-active)] hover:underline">{showReleaseDetails ? 'Hide detailed summary' : 'View detailed summary'}</button>{showReleaseDetails && <ul className="mt-3 space-y-2 pl-5 text-sm leading-6 text-[var(--muted)]">{releaseInfo.details.map(detail => <li key={detail} className="list-disc">{detail}</li>)}</ul>}</div>
           </>}
         </section>
-        {showModules && <section className="surface-panel rounded-3xl p-6 md:p-8">
+        </SettingsPanel>
+        <SettingsPanel category="features"><section id="settings-features" className="surface-panel rounded-3xl p-6 md:p-8"><p className="settings-scope"><strong>Applied immediately</strong> Feature switches save separately from your profile.</p>
           <div className="flex items-center justify-between gap-4">
             <div><h2 className="text-xl font-bold">Optional features</h2><p className="text-sm text-slate-400 mt-1">Turn planning tools on only when you want them.</p></div>
             <span className="text-[10px] uppercase tracking-wider text-emerald-300 border border-emerald-400/20 rounded-full px-3 py-1">Personal</span>
@@ -1116,10 +1009,7 @@ export default function Settings() {
             <div><h3 className="font-semibold">Calculators</h3><p className="text-xs text-slate-400 mt-1 max-w-xl">Estimate loan payments, compare extra-payoff scenarios, and model savings growth. Inputs are not saved and results do not change your records.</p></div>
             <LiquidSwitch label="Calculators" checked={Boolean(featureFlags.calculators)} disabled={featureBusy} onCheckedChange={() => void toggleCalculators()} />
           </div>
-          <div className="mt-3 flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-black/10 p-4">
-            <div><h3 className="font-semibold">Savings goals</h3><p className="text-xs text-slate-400 mt-1 max-w-xl">Track private targets with explicit contributions. They are planning values only and never link to accounts or transactions.</p></div>
-            <LiquidSwitch label="Savings goals" checked={Boolean(featureFlags.savings_goals)} disabled={featureBusy} onCheckedChange={() => void toggleSavingsGoals()} />
-          </div>
+
           <div className="mt-3 flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-black/10 p-4">
             <div><h3 className="font-semibold">Shopping lists</h3><p className="text-xs text-slate-400 mt-1 max-w-xl">Plan items and expected costs. Purchased state stays inside the list and does not post to the ledger.</p></div>
             <LiquidSwitch label="Shopping lists" checked={Boolean(featureFlags.shopping_lists)} disabled={featureBusy} onCheckedChange={() => void toggleShoppingLists()} />
@@ -1133,13 +1023,14 @@ export default function Settings() {
             <LiquidSwitch label="Guided page tips" checked={guidedHelpEnabled} onCheckedChange={toggleGuidedHelp} />
           </div>
           <div className="flex justify-end"><button type="button" disabled={!guidedHelpEnabled || !userId} onClick={() => userId && replayGuidance(userId)} className="rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/5 disabled:opacity-40">Replay page tips</button></div>
-          {featureBusy && <p className="mt-3 text-xs text-slate-400">Saving feature settingâ€¦</p>}
+          {featureBusy && <p className="mt-3 text-xs text-slate-400">Saving feature setting…</p>}
           {featureError && <p role="alert" className="mt-3 text-xs text-rose-300">{featureError}</p>}
-        </section>}
+        </section></SettingsPanel>
         
         {/* Profile Section */}
-        {showProfile && (
-          <section className="surface-panel rounded-3xl p-6 md:p-8 backdrop-blur-sm">
+        <SettingsPanel category="profile">
+          <section id="settings-profile" className="surface-panel rounded-3xl p-6 md:p-8 backdrop-blur-sm">
+            <p className="settings-scope"><strong>Requires Save</strong> Changes to your profile apply when you save.</p>
             <div className="flex items-center mb-6">
               <div className="w-10 h-10 rounded-xl bg-indigo-500/20 flex items-center justify-center mr-4 border border-indigo-500/20">
                 <User className="w-5 h-5 text-indigo-400" />
@@ -1152,23 +1043,23 @@ export default function Settings() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl">
               <div className="flex flex-col space-y-1">
-                <label className="text-xs font-semibold tracking-wide text-white/50 uppercase flex justify-between">
+                <label htmlFor="settings-full-name" className="text-xs font-semibold tracking-wide text-white/50 uppercase flex justify-between">
                   <span>Full Name</span> {renderUndo('full_name')}
                 </label>
                 <input 
-                  type="text" value={draftProfile.full_name}
+                  id="settings-full-name" aria-label="Full Name" type="text" value={draftProfile.full_name}
                   onChange={(e) => setDraftProfile({...draftProfile, full_name: e.target.value})}
                   className="w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors"
                 />
               </div>
               <div className="flex flex-col space-y-1">
-                <label className="text-xs font-semibold tracking-wide text-white/50 uppercase flex justify-between">
+                <label htmlFor="settings-username" className="text-xs font-semibold tracking-wide text-white/50 uppercase flex justify-between">
                   <span>Username</span> {renderUndo('username')}
                 </label>
                 <div className="relative">
                   <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 font-bold">@</span>
                   <input 
-                    type="text" value={draftProfile.username}
+                    id="settings-username" aria-label="Username" type="text" value={draftProfile.username}
                     onChange={(e) => setDraftProfile({...draftProfile, username: e.target.value})}
                     className="w-full bg-black/20 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors"
                   />
@@ -1176,11 +1067,12 @@ export default function Settings() {
               </div>
             </div>
           </section>
-        )}
+        </SettingsPanel>
 
         {/* Appearance Section */}
-        {showAppearance && (
-          <section className="surface-panel rounded-3xl p-6 md:p-8 backdrop-blur-sm">
+        <SettingsPanel category="appearance">
+          <section id="settings-appearance" className="surface-panel rounded-3xl p-6 md:p-8 backdrop-blur-sm">
+            <p className="settings-scope"><strong>Theme requires Save</strong> Icon and navigation changes apply immediately.</p>
             <div className="flex items-center mb-6">
               <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center mr-4 border border-amber-500/20">
                 <Palette className="w-5 h-5 text-amber-400" />
@@ -1200,7 +1092,7 @@ export default function Settings() {
                   {(['light', 'dark'] as const).map(mode => {
                     const selected = draftProfile.theme_mode === mode
                     const Icon = mode === 'light' ? Sun : Moon
-                    return <button key={mode} type="button" {...liquidGlassItemProps(mode, selected, 'flex min-h-24 min-w-24 flex-col items-start justify-between px-4 py-3 text-left')} role="radio" aria-checked={selected} onClick={() => setDraftProfile({ ...draftProfile, theme_mode: mode })}>
+                    return <button key={mode} type="button" {...liquidGlassItemProps(mode, selected, 'flex min-h-24 min-w-24 flex-col items-start justify-between px-4 py-3 text-left')} role="radio" aria-checked={selected} onClick={event => { setTheme(mode, { origin: event.currentTarget }); setDraftProfile({ ...draftProfile, theme_mode: mode }) }}>
                       <Icon className="h-5 w-5 text-[var(--brand-primary)]" />
                       <span className="font-medium">{mode === 'light' ? 'Light' : 'Dark'}</span>
                     </button>
@@ -1211,23 +1103,23 @@ export default function Settings() {
               <div className="flex flex-col space-y-2">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-semibold tracking-wide text-white/50 uppercase">App Icon</p>
-                    <p className="mt-1 text-xs text-slate-400">Choose the RR Capital icon shown in your Android launcher.</p>
+                    <p id="settings-app-icon" className="text-xs font-semibold tracking-wide text-white/50 uppercase">App Icon</p>
+                    <p className="mt-1 text-xs text-slate-400">Choose an RR Capital icon. Android changes the launcher icon; web updates this browser’s icon.</p>
                   </div>
-                  <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface-soft)] px-2.5 py-1 text-[10px] font-semibold text-[var(--muted)]">Android APK</span>
+                  <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface-soft)] px-2.5 py-1 text-[10px] font-semibold text-[var(--muted)]">{isNativeRuntime ? 'Android APK' : 'This browser'}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {([
-                    { id: 'system', title: 'System Default', caption: 'Adaptive', background: 'bg-white', image: '/rr-favicon.svg', imageClass: '' },
-                    { id: 'dark', title: 'Dark Inverted', caption: 'Coral + white', background: 'bg-[#cc785c]', image: '/rr-favicon-inverted.svg', imageClass: '' },
-                    { id: 'cream', title: 'Classic Cream', caption: 'Warm canvas', background: 'bg-[#faf9f5]', image: '/rr-favicon.svg', imageClass: '' },
-                    { id: 'monochrome', title: 'Minimalist', caption: 'Black & white', background: 'bg-white', image: '/rr-favicon.svg', imageClass: 'grayscale' },
+                    { id: 'system', title: 'System Default', caption: 'Adaptive', background: 'bg-white', image: '/android-icons/rr-capital-icon-512.png', imageClass: '' },
+                    { id: 'dark', title: 'Dark Inverted', caption: 'Coral + white', background: 'bg-[#cc785c]', image: '/android-icons/rr-capital-icon-dark-512.png', imageClass: '' },
+                    { id: 'cream', title: 'Classic Cream', caption: 'Warm canvas', background: 'bg-[#faf9f5]', image: '/android-icons/rr-capital-icon-cream-512.png', imageClass: '' },
+                    { id: 'monochrome', title: 'Minimalist', caption: 'Black & white', background: 'bg-white', image: '/android-icons/rr-capital-icon-monochrome-512.png', imageClass: '' },
                   ] satisfies Array<{ id: LauncherIconId; title: string; caption: string; background: string; image: string; imageClass: string }>).map(option => {
                     const selected = launcherIcon === option.id
                     return <button
                       key={option.id}
                       type="button"
-                      disabled={!Capacitor.isNativePlatform() || launcherIconBusy}
+                      disabled={launcherIconBusy}
                       aria-pressed={selected}
                       onClick={() => void chooseLauncherIcon(option.id)}
                       className={`group flex min-w-0 items-center gap-2 rounded-2xl border p-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${selected ? 'border-[var(--brand-primary)] bg-[var(--brand-primary)]/10 ring-1 ring-[var(--brand-primary)]/30' : 'border-[var(--line)] bg-[var(--surface-soft)] hover:border-[var(--brand-primary)]/50'}`}
@@ -1244,111 +1136,40 @@ export default function Settings() {
                   })}
                 </div>
                 {launcherIconMessage && <p role="status" className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[var(--ink)] shadow-xl">{launcherIconMessage}</p>}
-                {!Capacitor.isNativePlatform() && <p className="text-xs text-[var(--muted)]">Icon selection is available in the installed Android app.</p>}
               </div>
             </div>
           </section>
-        )}
+      <button id="settings-navigation" type="button" onClick={() => setNavbarModalOpen(true)} className="surface-panel mb-6 flex w-full items-center gap-4 rounded-2xl p-4 text-left transition-colors hover:bg-[var(--surface-strong)] sm:p-5" aria-haspopup="dialog">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--brand-tint)] text-[var(--brand-primary-active)]"><ArrowLeftRight className="h-5 w-5" /></span>
+        <span className="min-w-0 flex-1"><span className="block font-semibold">Customize navigation shortcuts</span><span className="mt-1 block text-sm text-[var(--muted)]">{workspace.navbarLayout.mobileSelectedUrls.length}/3 mobile shortcuts · {workspace.navbarLayout.desktopSelectedUrls.length}/10 desktop shortcuts</span></span>
+        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+      </button>
+
+        </SettingsPanel>
 
         {/* Integrations (AI & Telegram) */}
-        {showIntegration && (
-          <section className="surface-panel rounded-3xl p-6 md:p-8 backdrop-blur-sm">
-            <div className="flex items-center mb-6">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center mr-4 border border-emerald-500/20">
-                <Bot className="w-5 h-5 text-emerald-400" />
-              </div>
-              <div>
-                <h2 className="text-xl font-bold">AI & Integrations</h2>
-                <p className="text-sm text-slate-400">Configure your external connections.</p>
-              </div>
-            </div>
+        <SettingsPanel category="integrations">
+          <section id="settings-integrations" className="settings-integrations-workspace">
+            <div className="settings-integrations-content">
+              <AIConnectionsPanel ownerId={userId} />
 
-            <div className="space-y-6 max-w-3xl">
-              <div className="flex flex-col space-y-1">
-                <label className="text-xs font-semibold tracking-wide text-white/50 uppercase flex justify-between items-center">
-                  <span className="flex items-center"><Key className="w-3 h-3 mr-1" /> Your Gemini API Key (BYOK)</span>
-                  <span className={geminiStatusLoading ? 'text-slate-500 normal-case' : geminiKeyConfigured ? 'text-emerald-400 normal-case' : 'text-slate-500 normal-case'}>{geminiStatusLoading ? 'Checking keyâ€¦' : geminiKeyConfigured ? 'Key saved securely' : 'No key saved'}</span>
-                </label>
-                <input 
-                  type="password" autoComplete="new-password" placeholder="Google Gemini API key" value={geminiKeyDraft}
-                  onChange={(e) => setGeminiKeyDraft(e.target.value)}
-                  className="w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500/50 transition-colors font-mono"
-                />
-                <div className="flex flex-wrap items-center gap-3 pt-2">
-                  <button type="button" onClick={saveGeminiKey} disabled={geminiStatusLoading || geminiKeyBusy || geminiKeyDraft.trim().length < 20} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold">
-                    {geminiKeyBusy ? 'Saving...' : geminiKeyConfigured ? 'Replace key' : 'Save key'}
-                  </button>
-                  {geminiKeyConfigured && <button type="button" onClick={removeGeminiKey} disabled={geminiStatusLoading || geminiKeyBusy} className="px-4 py-2 rounded-xl border border-white/10 hover:bg-white/5 disabled:opacity-50 text-sm">Remove key</button>}
-                  {geminiKeyMessage && <span role="status" className="text-xs text-slate-400">{geminiKeyMessage}</span>}
-                </div>
-                <p className="text-xs leading-relaxed text-slate-500">Your key is stored encrypted in Supabase Vault. The server uses it only for your scans and never returns it to the browser.</p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="flex flex-col space-y-1">
-                  <label className="text-xs font-semibold tracking-wide text-white/50 uppercase flex justify-between">
-                    <span>LLM Model</span> {renderUndo('ai_model')}
-                  </label>
-                  <select 
-                    value={draftProfile.ai_model}
-                    onChange={(e) => setDraftProfile({...draftProfile, ai_model: e.target.value})}
-                    className="w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500/50 transition-colors appearance-none"
-                  >
-                    <optgroup label="Google (Gemini)" className="text-slate-900 font-bold bg-slate-200">
-                      <option value="gemini-1.5-flash" className="text-slate-900 font-normal">Gemini 1.5 Flash (Fast)</option>
-                      <option value="gemini-1.5-pro" className="text-slate-900 font-normal">Gemini 1.5 Pro (Smart)</option>
-                    </optgroup>
-                    <optgroup label="OpenAI (ChatGPT)" className="text-slate-900 font-bold bg-slate-200">
-                      <option value="gpt-4o" className="text-slate-900 font-normal">GPT-4o (Omni)</option>
-                      <option value="gpt-4o-mini" className="text-slate-900 font-normal">GPT-4o Mini</option>
-                    </optgroup>
-                    <optgroup label="Anthropic (Claude)" className="text-slate-900 font-bold bg-slate-200">
-                      <option value="claude-3-5-sonnet-20240620" className="text-slate-900 font-normal">Claude 3.5 Sonnet</option>
-                    </optgroup>
-                    <optgroup label="xAI" className="text-slate-900 font-bold bg-slate-200">
-                      <option value="grok-2" className="text-slate-900 font-normal">Grok 2</option>
-                    </optgroup>
-                  </select>
-                </div>
-                
-                <div className="flex flex-col space-y-1">
-                  <label className="text-xs font-semibold tracking-wide text-white/50 uppercase flex justify-between">
-                    <span>Persona</span>
-                    {renderUndo('ai_persona')}
-                  </label>
-                  <select 
-                    value={draftProfile.ai_persona}
-                    onChange={(e) => setDraftProfile({...draftProfile, ai_persona: e.target.value})}
-                    className="w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500/50 transition-colors appearance-none"
-                  >
-                    <option value="Analyst" className="text-slate-900">Analyst</option>
-                    <option value="Auditor" className="text-slate-900">Strict Auditor</option>
-                    <option value="Coach" className="text-slate-900">Wealth Coach</option>
-                  </select>
-                  <details className="group text-xs text-slate-500">
-                    <summary className="inline-flex cursor-pointer list-none items-center gap-1 py-1 hover:text-slate-300"><Info className="w-3.5 h-3.5" />Persona guide</summary>
-                    <p className="mt-2 rounded-xl border border-white/10 bg-white/5 p-3 leading-relaxed">Analyst is data-driven and concise. Strict Auditor is critical of spending. Wealth Coach is encouraging and positive.</p>
-                  </details>
-                </div>
-              </div>
-
-              <hr className="border-white/10 my-2" />
-
-              <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Link Telegram</p><p className="text-sm text-slate-400">{telegramLinked === true ? 'Telegram chat linked. Use the bot to verify or change it.' : telegramLinked === false ? 'Connect your private Telegram chat for alerts.' : 'Telegram link status is unavailable until the security update is applied.'}</p></div><button type="button" onClick={() => void requestTelegramLink()} disabled={telegramBusy} className="shrink-0 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50">{telegramBusy ? 'Workingâ€¦' : telegramLinked ? 'Relink Telegram' : 'Link Telegram'}</button></div>
-                {telegramToken && <div className="text-sm text-slate-300 space-y-2"><p>The bot webhook is verified. Open the bot and tap <strong>Start</strong> within 10 minutes (or send this command):</p><code className="block p-3 rounded-xl bg-black/30 break-all select-all">/start {telegramToken}</code><a className="inline-block text-emerald-300 underline" target="_blank" rel="noopener noreferrer" href={`https://t.me/${telegramBotUsername}?start=${encodeURIComponent(telegramToken)}`}>Open @{telegramBotUsername}</a><p>Keep this page open; it will confirm the link automatically. If Telegram only shows a Start button, tap it once in the private chat.</p></div>}
+              <div id="settings-telegram" className="integration-telegram">
+                <div className="integration-telegram-heading"><div><h3>Telegram</h3><p className="ai-muted">{telegramLinked === true ? 'Telegram chat linked. Use the bot to verify or change it.' : telegramLinked === false ? 'Connect your private Telegram chat for alerts.' : 'Telegram link status is unavailable until the security update is applied.'}</p></div><button type="button" onClick={() => void requestTelegramLink()} disabled={telegramBusy} className="integration-telegram-action">{telegramBusy ? 'Working…' : telegramLinked ? 'Relink Telegram' : 'Link Telegram'}</button></div>
+                {telegramToken && <div className="integration-telegram-instructions"><p>The bot webhook is verified. Open the bot and tap <strong>Start</strong> within 10 minutes (or send this command):</p><code className="integration-telegram-code">/start {telegramToken}</code><a className="integration-telegram-link" target="_blank" rel="noopener noreferrer" href={`https://t.me/${telegramBotUsername}?start=${encodeURIComponent(telegramToken)}`}>Open @{telegramBotUsername}</a><p>Keep this page open; it will confirm the link automatically. If Telegram only shows a Start button, tap it once in the private chat.</p></div>}
                 {telegramWebhookWarning && <p role="status" className="text-sm text-amber-300">{telegramWebhookWarning}</p>}
                 {telegramLinkError && <p role="alert" className="text-sm text-rose-300">{telegramLinkError}</p>}
               </div>
 
-              <p className="text-xs leading-relaxed text-slate-500">Linking or changing the destination requires opening the bot from this signed-in account. This verifies that you control both the RR Capital account and the Telegram chat.</p>
+              <p className="integration-privacy-note">AI and Telegram connections are saved separately from your profile. Only the details you choose to share are sent to your adviser.</p>
             </div>
           </section>
-        )}
+        <NativeMessagingIntake />
+        </SettingsPanel>
 
         {/* Security & Toggles */}
-        {showSecurity && (
-          <section className="surface-panel rounded-3xl p-6 md:p-8 backdrop-blur-sm">
+        <SettingsPanel category="security">
+          <section id="settings-security" className="surface-panel rounded-3xl p-6 md:p-8 backdrop-blur-sm">
+            <p className="settings-scope"><strong>This device</strong> PIN and Auto-Lock apply immediately. Biometric and passkey changes require Save.</p>
             <div className="flex items-center mb-6">
               <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center mr-4 border border-amber-500/20">
                 <Lock className="w-5 h-5 text-amber-400" />
@@ -1362,22 +1183,21 @@ export default function Settings() {
             <div className="max-w-3xl space-y-4">
               
               {/* Auto Lock Control Block */}
-              <div className="flex flex-col p-4 bg-black/20 border border-white/5 rounded-2xl transition-all">
+              <div id="settings-auto-lock" className="flex flex-col p-4 bg-black/20 border border-white/5 rounded-2xl transition-all">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="font-bold text-white flex items-center">
                       <Lock className="w-4 h-4 mr-2 text-slate-400" /> Auto-Lock Interface
                     </h3>
-                    <p className="text-sm text-slate-400 mt-1">Local convenience lock only. Use an app PIN or a registered device screen lock (biometric or device passcode).</p>
+                    <p className="text-sm text-slate-400 mt-1">Lock this device after inactivity. An app PIN is required; biometrics can unlock it first.</p>
                   </div>
                   <LiquidSwitch label="Auto-Lock Interface" checked={autoLock} onCheckedChange={toggleAutoLock} />
                 </div>
 
-                {autoLock && (
-                  <div className="mt-4 pt-4 border-t border-white/10 grid grid-cols-1 md:grid-cols-2 gap-4 animate-in fade-in">
-                    <div className="flex flex-col space-y-1">
+                <div className="mt-4 pt-4 border-t border-white/10 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {autoLock && <div className="flex flex-col space-y-1">
                       <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Timeout Duration</label>
-                      <select 
+                      <AppSelect 
                         value={lockTime}
                         onChange={(e) => {
                           setLockTime(e.target.value)
@@ -1389,33 +1209,32 @@ export default function Settings() {
                         <option value="3" className="text-slate-900">3 Minutes</option>
                         <option value="5" className="text-slate-900">5 Minutes</option>
                         <option value="10" className="text-slate-900">10 Minutes</option>
-                      </select>
-                    </div>
+                      </AppSelect>
+                    </div>}
                     
                     <div className="flex flex-col space-y-1">
-                      <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Optional 4-Digit App PIN</label>
+                      <label htmlFor="settings-app-pin" className="text-xs font-semibold tracking-wide text-white/50 uppercase">4-Digit App PIN</label>
                       <input
-                        type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]*" maxLength={4} value={savedPin} disabled={isPinSaving}
+                        id="settings-app-pin" type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]*" maxLength={4} value={savedPin} disabled={isPinSaving}
                         onChange={(e) => updatePinDraft(e.target.value)}
                         placeholder={hasPinConfigured ? 'Enter to replace' : 'Set 4-digit PIN'}
                         className="w-full text-center tracking-[0.5em] font-black bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-amber-500/50 transition-colors"
                       />
-                      <p className="text-[11px] text-white/45">{hasPinConfigured ? 'A PIN is set. Enter four digits to replace it.' : 'Stored as a salted verifier on this device.'}</p>
+                      <p className="text-[11px] text-white/45">{hasPinConfigured ? 'A PIN is set. Enter four digits to replace it.' : 'Optional when biometrics and Auto-Lock are off. Required as a biometric fallback.'}</p>
                       {hasPinConfigured && <button type="button" onClick={() => void clearAppPin()} className="self-start text-xs text-rose-300 hover:text-rose-200">Remove app PIN</button>}
                     </div>
                   </div>
-                )}
               </div>
 
               {/* WebAuthn / Biometrics Engine */}
-              <div className="flex flex-col p-4 bg-black/20 border border-white/5 rounded-2xl transition-all">
+              <div id="settings-biometry" className="flex flex-col p-4 bg-black/20 border border-white/5 rounded-2xl transition-all">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="font-bold text-white flex items-center justify-between">
                       <span className="flex items-center"><Fingerprint className="w-4 h-4 mr-2 text-slate-400" /> Biometric / FaceID Lock</span>
                       <span className="ml-4">{renderUndo('is_biometric_enabled')}</span>
                     </h3>
-                    <p className="text-sm text-slate-400 mt-1">{Capacitor.isNativePlatform() ? 'Use Android fingerprint or face authentication to unlock RR Capital. Your biometric data stays on this device.' : 'Register this browser profile’s platform authenticator to unlock the app.'}</p>
+                    <p className="text-sm text-slate-400 mt-1">{Capacitor.isNativePlatform() ? 'Try fingerprint or face first, then your app PIN if verification is cancelled or fails. Your biometric data stays on this device.' : 'Try this browser’s registered authenticator first, then your app PIN if verification is cancelled or fails.'}</p>
                   </div>
                   <LiquidSwitch
                     label="Biometric / FaceID Lock"
@@ -1435,24 +1254,26 @@ export default function Settings() {
                     <div className="flex justify-between items-center mb-3">
                       <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Registered Devices</label>
                       <button 
-                        onClick={registerNewDevice}
+                        onClick={() => void registerNewDevice()} disabled={isRegisteringPasskey}
                         className="flex items-center text-xs font-bold text-emerald-400 hover:text-emerald-300 transition-colors bg-emerald-500/10 px-2 py-1 rounded-lg"
                       >
-                        <Plus className="w-3 h-3 mr-1" /> Add Device
+                        {isRegisteringPasskey ? <Loader2 className="w-3 h-3 mr-1 animate-spin" aria-hidden="true" /> : <Plus className="w-3 h-3 mr-1" />}{isRegisteringPasskey ? 'Registering...' : 'Add Device'}
                       </button>
                     </div>
 
+                    <p className="mb-3 text-xs text-[var(--muted)]">Passkeys for {window.location.hostname}. Your browser offers its available device authenticators and compatible password managers.</p>
+                    {passkeyMessage && <p role="status" className="mb-3 text-xs text-[var(--ink)]">{passkeyMessage}</p>}
                     <div className="space-y-2">
                       {draftProfile.registered_devices.map(device => (
                         <div key={device.id} className="flex items-center justify-between p-3 bg-black/40 border border-white/5 rounded-xl">
-                          <div className="flex items-center">
-                            {device.name.toLowerCase().includes('phone') ? <Smartphone className="w-4 h-4 text-slate-400 mr-3" /> : <Laptop className="w-4 h-4 text-slate-400 mr-3" />}
-                            <div>
-                              <p className="text-sm font-semibold text-white">{device.name}</p>
-                              <p className="text-[10px] text-slate-500">Added {formatIndiaDate(device.added_at)}</p>
+                          <div className="flex min-w-0 flex-1 items-center">
+                            {(device.name || '').toLowerCase().includes('phone') ? <Smartphone className="w-4 h-4 text-slate-400 mr-3" /> : <Laptop className="w-4 h-4 text-slate-400 mr-3" />}
+                            <div className="min-w-0 flex-1">
+                              {editingPasskey === device.id ? <div className="flex flex-wrap gap-2"><input autoFocus aria-label="Passkey name" maxLength={80} value={passkeyDraftName} onChange={event => setPasskeyDraftName(event.target.value)} onKeyDown={event => { if(event.key==='Enter'){event.preventDefault();savePasskeyName()} else if(event.key==='Escape')setEditingPasskey(null) }} className="min-w-0 w-full rounded-lg border border-[var(--line)] bg-[var(--surface-soft)] px-2 py-1 text-sm text-[var(--ink)]" /><button type="button" disabled={!passkeyDraftName.trim()} onClick={savePasskeyName} className="text-xs text-[var(--ink)]">Save name</button><button type="button" onClick={()=>setEditingPasskey(null)} className="text-xs text-[var(--muted)]">Cancel rename</button></div> : <><p className="text-sm font-semibold text-white">{device.name || device.provider_name || 'Passkey'}</p><button type="button" disabled={isRegisteringPasskey} aria-label={`Rename passkey ${device.name || device.provider_name || 'Passkey'}`} onClick={()=>{setEditingPasskey(device.id);setPasskeyDraftName(device.name || device.provider_name || 'Passkey')}} className="text-xs text-[var(--muted)] underline underline-offset-2">Rename</button></>}
+                              <p className="text-[10px] text-slate-500">{device.added_at ? `Added ${formatIndiaDate(device.added_at)}` : 'Registered passkey'}{device.rp_id ? ` \u00b7 ${device.rp_id}` : ''}</p>
                             </div>
                           </div>
-                          <button onClick={() => removeDevice(device.id)} aria-label={`Remove device ${device.name || device.id}`} title="Remove device" className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors">
+                          <button disabled={isRegisteringPasskey} onClick={() => removeDevice(device.id)} aria-label={`Remove device ${device.name || device.id}`} title="Remove device" className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors">
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
@@ -1468,11 +1289,11 @@ export default function Settings() {
               </div>
             </div>
           </section>
-        )}
-      </div>
+        </SettingsPanel>
+      </SettingsWorkspace>
 
       {/* NEW: Sign Out Button */}
-      <section className="mt-8 pt-4 border-t border-white/10">
+      <section className="settings-signout mt-8 pt-4 border-t border-white/10">
         <button
           type="button"
           onClick={() => void signOut()}
@@ -1480,7 +1301,7 @@ export default function Settings() {
           className="w-full flex items-center justify-center p-4 bg-white/5 hover:bg-rose-500/10 border border-white/10 hover:border-rose-500/20 rounded-2xl text-slate-300 hover:text-rose-400 transition-colors disabled:cursor-wait disabled:opacity-60"
         >
           {isSigningOut ? <Loader2 className="w-5 h-5 mr-3 animate-spin" /> : <LogOut className="w-5 h-5 mr-3" />}
-          <span className="font-bold">{isSigningOut ? 'Signing outâ€¦' : 'Sign Out of RR Capital'}</span>
+          <span className="font-bold">{isSigningOut ? 'Signing out…' : 'Sign Out of RR Capital'}</span>
         </button>
         {signOutError && <p role="alert" className="mt-3 text-center text-sm text-rose-400">{signOutError}</p>}
         <p className="mt-3 text-center text-xs text-slate-500">Saved offline transactions stay on this browser until they sync or you discard them.</p>

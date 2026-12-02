@@ -5,6 +5,12 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 
 export default defineConfig({
+  server: {
+    watch: {
+      // APK packaging and saved QA artifacts must not reload the live web previews.
+      ignored: ['**/android/**', '**/dist/**', '**/.ota-web-bundle/**', '**/design-backups/**', '**/.qa-checkpoints/**', '**/test-results/**', '**/playwright-report/**'],
+    },
+  },
   plugins: [
     tailwindcss(),
     react(),
@@ -14,12 +20,22 @@ export default defineConfig({
       filename: 'sw.js',
       injectManifest: { globIgnores: ['android/**'] },
       registerType: 'prompt',
-      injectRegister: 'auto',
+      // Registration is explicit through ReloadPrompt and is mounted only for
+      // browser/PWA runtimes. Never inject a global SW registrar into APK HTML.
+      injectRegister: false,
       devOptions: {
         enabled: true,
         type: 'module'
       },
-      includeAssets: ['rr-favicon.svg', 'rr-logo.svg', 'favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: [
+        'rr-favicon.svg',
+        'rr-favicon-192.png',
+        'rr-favicon-512.png',
+        'android-icons/rr-capital-icon-512.png',
+        'rr-pwa-icon-192.png',
+        'rr-logo.svg',
+        'favicon.ico',
+      ],
       manifest: {
         name: 'RR Capital',
         short_name: 'RR Capital',
@@ -29,15 +45,21 @@ export default defineConfig({
         display: 'standalone',
         icons: [
           {
-            src: 'rr-favicon.svg',
-            sizes: '256x256',
-            type: 'image/svg+xml',
+            src: '/rr-pwa-icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
             purpose: 'any'
           },
           {
-            src: 'rr-favicon.svg',
+            src: '/android-icons/rr-capital-icon-512.png',
             sizes: '512x512',
-            type: 'image/svg+xml',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/android-icons/rr-capital-icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
             purpose: 'maskable'
           }
         ],

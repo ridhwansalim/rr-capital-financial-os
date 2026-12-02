@@ -1,0 +1,6 @@
+.page-data-status { position: fixed; bottom: 18px; right: 18px; z-index: 95; display: flex; align-items: center; gap: 9px; max-width: calc(100vw - 32px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-strong); color: var(--ink); box-shadow: 0 6px 24px rgb(0 0 0 / .12); font-size: 12px; }
+.page-data-status button { color: var(--brand-primary); font-weight: 700; }
+.page-data-status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--brand-primary); animation: page-data-pulse 900ms ease-in-out infinite alternate; }
+@keyframes page-data-pulse { to { opacity: .35; } }
+@media (max-width: 767px) { .page-data-status { bottom: calc(96px + env(safe-area-inset-bottom)); right: 12px; } }
+@media (prefers-reduced-motion: reduce) { .page-data-status-dot { animation: none; } }

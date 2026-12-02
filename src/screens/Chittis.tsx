@@ -1,4 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react'
+import AppSelect from '../components/ui/AppSelect'
+import DateInput from '../components/ui/DateInput'
+import FinancialModal from '../components/ui/FinancialModal'
+import AnimatedNumber from '../components/motion/AnimatedNumber'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Landmark, Plus, IndianRupee, Calendar, Trophy, ArrowUpRight, ArrowDownRight, Wallet, Loader2, CheckCircle2, History, Pencil, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { safeBackendErrorMessage } from '../lib/safeErrorMessages'
@@ -6,6 +10,7 @@ import { useModalBack } from '../lib/useModalBack'
 import { formatIndiaDate, indiaDateInputToIso, toIndiaDateInputValue } from '../lib/financeDate'
 import InstallmentHistoryModal from '../components/InstallmentHistoryModal'
 import PageHeader from '../components/PageHeader'
+import { usePageSnapshot } from '../lib/pageData'
 
 interface Account {
   id: string
@@ -28,9 +33,6 @@ interface Chitti {
 }
 
 export default function Chittis() {
-  const [chittis, setChittis] = useState<Chitti[]>([])
-  const [accounts, setAccounts] = useState<Account[]>([])
-  const [isLoading, setIsLoading] = useState(true)
 
   // Modals
   const [isNewModalOpen, setIsNewModalOpen] = useState(false)
@@ -59,9 +61,6 @@ export default function Chittis() {
   const [payMonth, setPayMonth] = useState('')
   const [payChoices, setPayChoices] = useState<Array<{ installment_number: number; due_date: string; status: string }>>([])
 
-  useEffect(() => {
-    fetchData()
-  }, [])
 
   useEffect(() => {
     if (editingChitti) {
@@ -72,22 +71,16 @@ export default function Chittis() {
     }
   }, [editingChitti])
 
-  const fetchData = async () => {
-    setIsLoading(true)
-    try {
-      const [chittiRes, accRes] = await Promise.all([
-        supabase.from('chittis').select('*').order('created_at', { ascending: false }),
-        supabase.from('accounts').select('*')
-      ])
-
-      if (chittiRes.data) setChittis(chittiRes.data)
-      if (accRes.data) setAccounts(accRes.data)
-    } catch {
-      console.error('Could not load Chitti plans')
-    } finally {
-      setIsLoading(false)
-    }
-  }
+  const loadData = useCallback(async () => {
+    const [chittiRes,accRes]=await Promise.all([
+      supabase.from('chittis').select('*').order('created_at',{ascending:false}),
+      supabase.from('accounts').select('id,name,type'),
+    ])
+    if(chittiRes.error || accRes.error) throw chittiRes.error || accRes.error
+    return {chittis:(chittiRes.data || []) as Chitti[],accounts:(accRes.data || []) as Account[]}
+  },[])
+  const {data,isLoading,refresh:fetchData}=usePageSnapshot('chittis',loadData)
+  const chittis=data?.chittis || [],accounts=data?.accounts || []
 
   const handleCloseModal = (discard = false) => {
     const dirty = editingChitti
@@ -273,7 +266,7 @@ export default function Chittis() {
   return (
     <div className="page-shell w-full max-w-7xl mx-auto animate-in fade-in duration-300 pb-32">
       
-      <PageHeader title="Chitti / ROSCA" description="Manage rotating savings and credit associations." icon={<Landmark className="text-accent-400" />} action={<button
+      <PageHeader actionInToolbar title="Chitti / ROSCA" description="Manage rotating savings and credit associations." icon={<Landmark className="text-accent-400" />} action={<button
           onClick={() => setIsNewModalOpen(true)}
           className="flex w-full items-center justify-center rounded-xl bg-accent-500 px-6 py-3 font-bold text-white transition-all hover:bg-accent-600 md:w-auto"
         >
@@ -286,14 +279,14 @@ export default function Chittis() {
           <p className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-2">Total Active Pots</p>
           <div className="text-3xl font-black text-white flex items-center">
             <IndianRupee className="w-6 h-6 mr-1 text-accent-400" />
-            {totalPotValue.toLocaleString('en-IN')}
+            {<AnimatedNumber value={Number(totalPotValue)} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN')} />}
           </div>
         </div>
         <div className="surface-panel rounded-3xl p-6">
           <p className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-2">Monthly Commitment</p>
           <div className="text-3xl font-black text-white flex items-center">
             <IndianRupee className="w-6 h-6 mr-1 text-rose-400" />
-            {totalCommitment.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+            {<AnimatedNumber value={Number(totalCommitment)} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN', { maximumFractionDigits: 0 })} />}
           </div>
         </div>
       </div>
@@ -344,14 +337,14 @@ export default function Chittis() {
                   <p className="text-xs text-slate-400 mb-1">Total Pot</p>
                   <p className="font-bold flex items-center text-lg">
                     <IndianRupee className="w-4 h-4 text-emerald-400" />
-                    {Number(chitti.total_pot).toLocaleString('en-IN')}
+                    {<AnimatedNumber value={Number(Number(chitti.total_pot))} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN')} />}
                   </p>
                 </div>
                 <div>
                   <p className="text-xs text-slate-400 mb-1">Monthly</p>
                   <p className="font-bold flex items-center text-lg">
                     <IndianRupee className="w-4 h-4 text-rose-400" />
-                    {Number(chitti.monthly_installment).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    {<AnimatedNumber value={Number(Number(chitti.monthly_installment))} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN', { maximumFractionDigits: 0 })} />}
                   </p>
                 </div>
                 <div>
@@ -408,8 +401,8 @@ export default function Chittis() {
                 <div className="mt-4 p-3 bg-black/40 rounded-xl border border-white/5">
                   <p className="text-xs text-slate-400 mb-1 text-center">Payout Received in Month {chitti.received_month_number}</p>
                   <div className="flex justify-between items-center px-2">
-                    <span className="text-sm font-bold text-emerald-400">+₹{Number(chitti.payout_received).toLocaleString('en-IN')}</span>
-                    <span className="text-xs text-rose-400">Fee: ₹{Number(chitti.fee_deducted).toLocaleString('en-IN')}</span>
+                    <span className="text-sm font-bold text-emerald-400">+₹{<AnimatedNumber value={Number(Number(chitti.payout_received))} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN')} />}</span>
+                    <span className="text-xs text-rose-400">Fee: ₹{<AnimatedNumber value={Number(Number(chitti.fee_deducted))} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN')} />}</span>
                   </div>
                 </div>
               )}
@@ -429,17 +422,13 @@ export default function Chittis() {
       
       {/* 1. New/Edit Chitti Modal */}
       {(isNewModalOpen || editingChitti) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-slate-900 border border-white/10 p-6 rounded-3xl w-full max-w-md shadow-2xl">
-            <h2 className="text-xl font-bold mb-6 text-white flex items-center">
-              <Landmark className="w-5 h-5 mr-2 text-accent-400" /> {editingChitti ? 'Edit Chitti Plan' : 'Create New Chitti'}
-            </h2>
-            <form onSubmit={handleCreateChitti} className="space-y-4">
+        <FinancialModal title={editingChitti ? 'Edit Chitti Plan' : 'Create New Chitti'} eyebrow="Chitti plan" onClose={() => handleCloseModal()} busy={isSubmitting} className="financial-modal--chitti">
+<form onSubmit={handleCreateChitti} className="fm-form"><div className="fm-body"><div className="fm-grid">
               <div>
                 <label className="text-xs font-semibold text-slate-400 uppercase">Plan Name / Organizer</label>
                 <input type="text" required value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g., KSFE Golden Plan" className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-accent-500/50" />
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="fm-grid fm-wide">
                 <div>
                   <label className="text-xs font-semibold text-slate-400 uppercase">Total Pot (₹)</label>
                   <input type="number" required min="1" value={newPot} onChange={e => setNewPot(e.target.value)} placeholder="100000" className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-accent-500/50" />
@@ -451,39 +440,32 @@ export default function Chittis() {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-400 uppercase">Start Date</label>
-                <input type="date" required value={newStartDate} onChange={e => setNewStartDate(e.target.value)} className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-accent-500/50" />
+                <DateInput type="date" required value={newStartDate} onChange={e => setNewStartDate(e.target.value)} className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-accent-500/50" />
               </div>
 
               {/* Live Preview */}
               {newPot && newDuration && (
-                <div className="p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl text-center">
+                <div className="fm-wide p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl text-center">
                   <p className="text-xs text-indigo-300 uppercase font-bold mb-1">Monthly Installment</p>
-                  <p className="text-xl font-black text-white">₹{(Number(newPot) / Number(newDuration)).toLocaleString('en-IN', { maximumFractionDigits: 0 })} / month</p>
+                  <p className="text-xl font-black text-white">₹{((Number(newPot) / Number(newDuration))).toLocaleString('en-IN', { maximumFractionDigits: 0 })} / month</p>
                 </div>
               )}
 
-              <div className="flex gap-3 mt-6">
+              </div></div><div className="fm-footer">
               <button type="button" onClick={() => handleCloseModal()} className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold transition-colors">Cancel</button>
                 <button type="submit" disabled={isSubmitting} className="flex-1 flex justify-center py-3 bg-accent-500 hover:bg-accent-600 text-white rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(var(--accent-500),0.3)] disabled:opacity-50">
                   {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : editingChitti ? 'Update Plan' : 'Create Plan'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </FinancialModal>
       )}
 
       {/* 2. Claim Pot Modal */}
       {claimModalData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-slate-900 border border-white/10 p-6 rounded-3xl w-full max-w-md shadow-2xl">
-            <h2 className="text-xl font-bold mb-2 text-white flex items-center">
-              <Trophy className="w-5 h-5 mr-2 text-emerald-400" /> Claim Pot
-            </h2>
-            <p className="text-sm text-slate-400 mb-6">You are auctioning/claiming the <strong className="text-white">₹{Number(claimModalData.total_pot).toLocaleString('en-IN')}</strong> pot for {claimModalData.name}.</p>
-            
-            <form onSubmit={handleClaimPot} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+        <FinancialModal title="Claim Pot" eyebrow="Chitti payout" onClose={() => { if ((claimMonth || claimFee || claimAccountId) && !window.confirm('Discard this Chitti claim?')) return; claimRequestId.current = null; setClaimModalData(null) }} busy={isSubmitting} className="financial-modal--chitti">
+<form onSubmit={handleClaimPot} className="fm-form"><div className="fm-body"><div className="fm-grid"><div className="fm-wide"><p className="text-sm text-slate-400 mb-6">You are auctioning/claiming the <strong className="text-white">₹{(Number(claimModalData.total_pot)).toLocaleString('en-IN')}</strong> pot for {claimModalData.name}.</p></div>
+              <div className="fm-grid fm-wide">
                 <div>
                   <label className="text-xs font-semibold text-slate-400 uppercase">Win Month #</label>
                   <input type="number" required min="1" max={claimModalData.duration_months} value={claimMonth} onChange={e => setClaimMonth(e.target.value)} placeholder="e.g., 4" className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-emerald-500/50" />
@@ -498,56 +480,49 @@ export default function Chittis() {
                 <label className="text-xs font-semibold text-slate-400 uppercase">Deposit To Account</label>
                 <div className="relative mt-1">
                   <Wallet className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                  <select required value={claimAccountId} onChange={e => setClaimAccountId(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-emerald-500/50 appearance-none">
+                  <AppSelect required value={claimAccountId} onChange={e => setClaimAccountId(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-emerald-500/50 appearance-none">
                     <option value="" disabled>Select receiving account...</option>
                     {accounts.map(acc => <option key={acc.id} value={acc.id}>{acc.name}</option>)}
-                  </select>
+                  </AppSelect>
                 </div>
               </div>
 
               {/* Calculation Preview */}
               {claimFee && (
-                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-center flex justify-between items-center">
+                <div className="fm-wide p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-center flex justify-between items-center">
                   <span className="text-sm font-medium text-emerald-300">Final Payout Received:</span>
-                  <span className="text-xl font-black text-emerald-400">₹{(claimModalData.total_pot - Number(claimFee)).toLocaleString('en-IN')}</span>
+                  <span className="text-xl font-black text-emerald-400">₹{((claimModalData.total_pot - Number(claimFee))).toLocaleString('en-IN')}</span>
                 </div>
               )}
 
-              <div className="flex gap-3 mt-6">
+              </div></div><div className="fm-footer">
                 <button type="button" onClick={() => { if ((claimMonth || claimFee || claimAccountId) && !window.confirm('Discard this Chitti claim?')) return; claimRequestId.current = null; setClaimModalData(null) }} className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold transition-colors">Cancel</button>
                 <button type="submit" disabled={isSubmitting} className="flex-1 flex justify-center py-3 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(16,185,129,0.3)] disabled:opacity-50">
                   {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Log Payout'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </FinancialModal>
       )}
 
       {/* 3. Pay Installment Modal */}
       {payModalData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-slate-900 border border-white/10 p-6 rounded-3xl w-full max-w-md shadow-2xl">
-            <h2 className="text-xl font-bold mb-2 text-white flex items-center">
-              <ArrowUpRight className="w-5 h-5 mr-2 text-rose-400" /> Pay Installment
-            </h2>
-            <p className="text-sm text-slate-400 mb-6">Logging monthly payment of <strong className="text-white">₹{Number(payModalData.monthly_installment).toLocaleString('en-IN')}</strong> for {payModalData.name}.</p>
-            
-            <form onSubmit={handlePayInstallment} className="space-y-4">
+        <FinancialModal title="Pay Installment" eyebrow="Chitti payment" onClose={() => { if (payDate !== toIndiaDateInputValue() && !window.confirm('Discard this installment form?')) return; payRequestId.current = null; setPayModalData(null) }} busy={isSubmitting} className="financial-modal--chitti">
+<form onSubmit={handlePayInstallment} className="fm-form"><div className="fm-body"><div className="fm-grid"><div className="fm-wide"><p className="text-sm text-slate-400 mb-6">Logging monthly payment of <strong className="text-white">₹{(Number(payModalData.monthly_installment)).toLocaleString('en-IN')}</strong> for {payModalData.name}.</p></div>
               <div>
                 <label className="text-xs font-semibold text-slate-400 uppercase">Installment to pay</label>
-                <select required value={payMonth} onChange={event => { if (event.target.value !== payMonth) payRequestId.current = crypto.randomUUID(); setPayMonth(event.target.value) }} className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-rose-500/50">
+                <AppSelect required value={payMonth} onChange={event => { if (event.target.value !== payMonth) payRequestId.current = crypto.randomUUID(); setPayMonth(event.target.value) }} className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-rose-500/50">
                   <option value="" disabled>Select installment...</option>
                   {payChoices.filter(item => item.status !== 'PAID'
                     && (item.status !== 'UNCONFIRMED' || item.due_date >= toIndiaDateInputValue()))
                     .map(item => <option key={item.installment_number} value={item.installment_number}>Month {item.installment_number} · due {formatIndiaDate(item.due_date)}</option>)}
-                </select>
+                </AppSelect>
               </div>
               
-              <div className="grid grid-cols-2 gap-4">
+              <div className="fm-grid fm-wide">
                 <div>
                   <label className="text-xs font-semibold text-slate-400 uppercase">Payment Date</label>
-                  <input 
+                  <DateInput 
                     type="date" required max={toIndiaDateInputValue()}
                     value={payDate} 
                     onChange={e => { if (e.target.value !== payDate) payRequestId.current = crypto.randomUUID(); setPayDate(e.target.value) }}
@@ -558,16 +533,16 @@ export default function Chittis() {
                   <label className="text-xs font-semibold text-slate-400 uppercase">Pay From Account</label>
                   <div className="relative mt-1">
                     <Wallet className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                    <select required value={payAccountId} onChange={e => { if (e.target.value !== payAccountId) payRequestId.current = crypto.randomUUID(); setPayAccountId(e.target.value) }} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-rose-500/50 appearance-none">
+                    <AppSelect required value={payAccountId} onChange={e => { if (e.target.value !== payAccountId) payRequestId.current = crypto.randomUUID(); setPayAccountId(e.target.value) }} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-rose-500/50 appearance-none">
                       <option value="" disabled>Select source...</option>
                       {accounts.map(acc => <option key={acc.id} value={acc.id}>{acc.name}</option>)}
-                    </select>
+                    </AppSelect>
                   </div>
                 </div>
               </div>
 
               {/* Progress Summary Box */}
-              <div className="p-4 mt-2 bg-amber-500/10 border border-amber-500/20 rounded-xl">
+              <div className="fm-wide p-4 mt-2 bg-amber-500/10 border border-amber-500/20 rounded-xl">
                 <div className="flex justify-between items-end mb-2">
                   <p className="text-sm text-amber-200">You are paying for:</p>
                   <p className="text-xl font-black text-amber-400">Month {payMonth || '—'}</p>
@@ -580,15 +555,14 @@ export default function Chittis() {
                 </div>
               </div>
 
-              <div className="flex gap-3 mt-6">
+              </div></div><div className="fm-footer">
                 <button type="button" onClick={() => { if (payDate !== toIndiaDateInputValue() && !window.confirm('Discard this installment form?')) return; payRequestId.current = null; setPayModalData(null) }} className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold transition-colors">Cancel</button>
                 <button type="submit" disabled={isSubmitting} className="flex-1 flex justify-center py-3 bg-rose-500 hover:bg-rose-600 text-white rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(244,63,94,0.3)] disabled:opacity-50">
                   {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Log Payment'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </FinancialModal>
       )}
 
       <InstallmentHistoryModal

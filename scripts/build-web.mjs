@@ -1,6 +1,6 @@
-import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { mkdir, copyFile, cp, readFile, rm, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { mkdir, copyFile, cp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { loadEnv } from 'vite'
@@ -17,11 +17,15 @@ if (!supabaseUrl || !supabaseAnonKey) {
 }
 
 const viteBin = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url))
-const result = spawnSync(process.execPath, [viteBin, 'build'], {
+// Vite's bundled config loader can spawn Tailwind's native oxide resolver on
+// Windows, which fails with EPERM in restricted environments. The native
+// loader keeps config evaluation in the current Node process.
+const result = spawnSync(process.execPath, [viteBin, 'build', '--configLoader', 'native'], {
   stdio: 'inherit',
   env: {
     ...env,
     ...process.env,
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, '--experimental-strip-types'].filter(Boolean).join(' '),
     VITE_SUPABASE_URL: supabaseUrl,
     VITE_SUPABASE_ANON_KEY: supabaseAnonKey,
     VITE_OTA_RELEASE_VERSION: otaVersion,
@@ -46,7 +50,6 @@ await rm(path.resolve('dist/android/RR-Capital.apk'), { force: true })
 // consumed by the self-hosted Vercel update endpoint.
 const otaDir = path.resolve('dist/ota')
 await mkdir(otaDir, { recursive: true })
-const capgoBin = fileURLToPath(new URL('../node_modules/@capgo/cli/dist/index.js', import.meta.url))
 const bundleName = `rr-capital-${otaVersion}.zip`
 const otaStage = path.resolve('.ota-web-bundle')
 await rm(otaStage, { recursive: true, force: true })
@@ -57,15 +60,17 @@ await cp(path.resolve('dist'), otaStage, {
     return relative !== 'android' && !relative.startsWith('android/')
   },
 })
-const zipResult = spawnSync(process.execPath, [capgoBin, 'bundle', 'zip', 'com.rrcapital.finance', '--path', '.ota-web-bundle', '--bundle', otaVersion, '--name', bundleName, '--json'], {
-  cwd: process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
-})
-await rm(otaStage, { recursive: true, force: true })
-if (zipResult.error) throw zipResult.error
-if (zipResult.status !== 0) {
-  process.stderr.write(zipResult.stdout || '')
-  throw new Error('Capgo could not create the Android OTA bundle.')
+const { zipSync } = await import('fflate')
+const zipFiles = {}
+for (const entry of await readdir(otaStage, { recursive: true, withFileTypes: true })) {
+  if (!entry.isFile()) continue
+  const fullPath = path.join(entry.parentPath, entry.name)
+  const relativePath = path.relative(otaStage, fullPath).replaceAll('\\', '/')
+  zipFiles[relativePath] = await readFile(fullPath)
 }
+const otaZip = zipSync(zipFiles, { level: 6 })
+await writeFile(path.resolve(bundleName), otaZip)
+await rm(otaStage, { recursive: true, force: true })
 let archivePath = path.resolve(bundleName)
 try { await readFile(archivePath) } catch {
   archivePath = path.resolve('dist', bundleName)

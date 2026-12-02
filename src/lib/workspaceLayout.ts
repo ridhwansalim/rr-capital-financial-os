@@ -106,7 +106,7 @@ function readStoredWorkspace(storageKey: string | null) {
 export function useWorkspaceLayout(userId: string | null, serverFlags: FeatureFlags) {
   const storageKey = getUserStorageKey(userId)
   const [isMobile, setIsMobile] = useState(isMobileViewport)
-  const [desktopCapacity, setDesktopCapacity] = useState(4)
+  const desktopCapacity = 10
   const [profileReadyUserId, setProfileReadyUserId] = useState<string | null>(null)
   const [profileRetry, setProfileRetry] = useState(0)
   const [layoutState, setLayoutState] = useState(() => ({ storageKey, ...readStoredWorkspace(storageKey) }))
@@ -121,21 +121,6 @@ export function useWorkspaceLayout(userId: string | null, serverFlags: FeatureFl
     handleChange()
     media.addEventListener('change', handleChange)
     return () => media.removeEventListener('change', handleChange)
-  }, [])
-
-  useEffect(() => {
-    const updateCapacity = () => {
-      const width = window.innerWidth
-      // Mobile users can configure the complete desktop preference; capacity
-      // truncation applies only when a desktop-sized viewport displays it.
-      // Tiers keep the top bar legible while ResizeObserver tracks viewport changes.
-      setDesktopCapacity(width < 768 ? 10 : width < 901 ? 4 : width < 1025 ? 5 : width < 1121 ? 6 : width < 1281 ? 8 : 10)
-    }
-    updateCapacity()
-    const observer = new ResizeObserver(updateCapacity)
-    observer.observe(document.documentElement)
-    window.addEventListener('resize', updateCapacity)
-    return () => { observer.disconnect(); window.removeEventListener('resize', updateCapacity) }
   }, [])
 
   const persist = useCallback((nextPlacements: Record<string, RoutePlacement>, nextLayout: NavbarLayoutPreferences, nextFlags: FeatureFlags = serverFlags, sync?: StoredWorkspaceLayout) => {

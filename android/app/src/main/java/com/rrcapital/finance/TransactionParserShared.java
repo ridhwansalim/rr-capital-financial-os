@@ -13,6 +13,7 @@ public final class TransactionParserShared {
     private static final Pattern CREDIT = Pattern.compile("(?i)\\b(credited|received|refund(?:ed)?|deposited|cashback)\\b");
     private static final Pattern MERCHANT = Pattern.compile("(?i)\\b(?:at|to)\\s+([A-Za-z0-9&._ -]{2,36}?)(?:\\s+(?:on|using|via|ref|upi|card|ending|from|account|a/c)\\b|[.;,]|$)");
     private static final Pattern ACCOUNT_SUFFIX = Pattern.compile("(?i)(?:a/c|acct|account|card)(?:\\s*(?:no\\.?|number|ending))?\\s*[:#-]?\\s*(?:x{2,}|\\*+)?([0-9]{3,6})\\b|(?:ending|xx|\\*+)([0-9]{3,6})\\b");
+    private static final Pattern TRANSACTION_REFERENCE = Pattern.compile("(?i)\\b(?:UPI\\s*(?:ref(?:erence)?|txn|transaction)(?:\\s*(?:no|number|id))?|UTR|RRN|IMPS\\s*(?:ref|reference)|(?:txn|transaction)\\s*(?:id|ref(?:erence)?(?:\\s*(?:no|number))?)|ref(?:erence)?(?:\\s*(?:no|number|id))?)\\s*[.:#-]*\\s*([A-Z0-9]{6,40})\\b");
     private static final String[][] BANKS = {
         {"HDFC Bank", "HDFC"}, {"ICICI Bank", "ICICI"}, {"State Bank of India", "SBI", "SBIN"},
         {"Axis Bank", "AXIS"}, {"Kotak Mahindra Bank", "KOTAK"}, {"IDFC FIRST Bank", "IDFC"},
@@ -51,8 +52,11 @@ public final class TransactionParserShared {
         String bank = findBank(context);
         Matcher suffix = ACCOUNT_SUFFIX.matcher(text);
         String accountSuffix = suffix.find() ? (suffix.group(1) != null ? suffix.group(1) : suffix.group(2)) : "";
+        Matcher reference = TRANSACTION_REFERENCE.matcher(text);
+        String transactionReference = reference.find() ? reference.group(1).toUpperCase(Locale.ROOT) : "";
         return new ParsedTransaction(fingerprint(source, text, receivedAt, amount), amount, direction,
-            hasDebit ? "debit" : "credit", description, bank, accountSuffix, source, receivedAt);
+            hasDebit ? "debit" : "credit", description, bank, accountSuffix, source, receivedAt,
+            transactionReference, messageFingerprint(text));
     }
 
     private static String findBank(String text) {
@@ -75,15 +79,30 @@ public final class TransactionParserShared {
         } catch (Exception impossible) { return Long.toHexString(time) + Long.toHexString(Double.doubleToLongBits(amount)); }
     }
 
+    private static String messageFingerprint(String text) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ").getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(64);
+            for (byte value : hash) hex.append(String.format(Locale.ROOT, "%02x", value));
+            return hex.toString();
+        } catch (Exception impossible) { return ""; }
+    }
+
     public static final class ParsedTransaction {
         public final String id, direction, transactionType, description, bank, accountSuffix, source;
+        public final String transactionReference, messageFingerprint;
         public final double amount;
         public final long receivedAt;
         ParsedTransaction(String id, double amount, String direction, String transactionType, String description,
                           String bank, String accountSuffix, String source, long receivedAt) {
+            this(id, amount, direction, transactionType, description, bank, accountSuffix, source, receivedAt, "", "");
+        }
+        ParsedTransaction(String id, double amount, String direction, String transactionType, String description,
+                          String bank, String accountSuffix, String source, long receivedAt, String transactionReference, String messageFingerprint) {
             this.id = id; this.amount = amount; this.direction = direction; this.transactionType = transactionType;
             this.description = description; this.bank = bank; this.accountSuffix = accountSuffix;
             this.source = source; this.receivedAt = receivedAt;
+            this.transactionReference = transactionReference; this.messageFingerprint = messageFingerprint;
         }
     }
 }

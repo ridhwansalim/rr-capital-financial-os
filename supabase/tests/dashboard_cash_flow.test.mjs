@@ -29,4 +29,9 @@ assert.deepEqual(monthly.buckets, [
 
 assert.throws(() => buildCashFlowBuckets([], '2026-02-30', '2026-03-01'), /Invalid cash-flow date/)
 assert.throws(() => buildCashFlowBuckets([], '2026-03-02', '2026-03-01'), /must not be after/)
-console.log('Passed 4 dashboard cash-flow aggregation checks.')
+const loanTransfers = buildCashFlowBuckets([
+  { date: '2026-10-02', amount: 1000, fee_amount: 25, from_account_id: 'bank', to_account_id: 'loan' },
+  { date: '2026-10-02', amount: 5000, fee_amount: 0, from_account_id: 'loan', to_account_id: 'bank' },
+], '2026-10-02', '2026-10-02')
+assert.deepEqual(loanTransfers.buckets, [{ start: '2026-10-02', end: '2026-10-02', income: 0, expense: 25 }])
+console.log('Passed 5 dashboard cash-flow aggregation checks, including loan principal and fees.')

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { BellOff, CalendarClock, Loader2, Save, ShieldAlert } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { safeCaughtErrorMessage } from '../lib/safeErrorMessages'
@@ -11,12 +11,13 @@ interface Props {
   balance: number
   setting?: AccountHealthSetting
   onSaved: () => void
+  leadingAction?: ReactNode
 }
 
 const liquidTypes = new Set(['bank', 'cash', 'wallet'])
 const creditTypes = new Set(['credit', 'credit_card', 'pay_later'])
 
-export default function AccountHealthControls({ accountId, accountType, balance, setting, onSaved }: Props) {
+export default function AccountHealthControls({ accountId, accountType, balance, setting, onSaved, leadingAction }: Props) {
   const [editing, setEditing] = useState(false)
   const [minimum, setMinimum] = useState('')
   const [statementDay, setStatementDay] = useState('')
@@ -28,7 +29,6 @@ export default function AccountHealthControls({ accountId, accountType, balance,
   const credit = creditTypes.has(accountType)
 
   if (!liquid && !credit) return null
-  const hasConfiguration = Boolean(setting && (setting.minimum_balance != null || setting.statement_day != null || setting.due_day != null))
   const nextDue = credit && setting?.due_day ? nextMonthlyDueDate(setting.due_day) : null
   const lowBalance = liquid && setting?.minimum_balance != null && balance < Number(setting.minimum_balance)
   const dueSoon = Boolean(nextDue && nextDue.daysUntil <= 7)
@@ -75,16 +75,18 @@ export default function AccountHealthControls({ accountId, accountType, balance,
   }
 
   return (
-    <div className="mt-4 border-t border-white/10 pt-3" data-testid={`account-health-${accountId}`}>
+    <div className="account-health-controls" data-testid={`account-health-${accountId}`}>
       {!editing ? (
-        <div className="space-y-2">
+        <div className="account-health-overview">
+          <div className="account-health-summary">
           {liquid && setting?.minimum_balance != null && <p className="text-xs text-slate-400">Minimum balance: ₹{Number(setting.minimum_balance).toLocaleString('en-IN')}</p>}
           {credit && setting?.statement_day != null && <p className="text-xs text-slate-400">Statement day: {setting.statement_day} of each month</p>}
           {credit && setting?.due_day != null && <p className="text-xs text-slate-400 flex items-center gap-1"><CalendarClock className="h-3.5 w-3.5" /> Due day: {setting.due_day} · next {nextDue ? formatDueDate(nextDue) : ''}{nextDue ? ` (in ${nextDue.daysUntil} days)` : ''}</p>}
           {setting?.show_notices && lowBalance && <p className="text-xs font-medium text-amber-300 flex items-center gap-1"><ShieldAlert className="h-3.5 w-3.5" /> Balance is below your minimum threshold.</p>}
           {setting?.show_notices && dueSoon && nextDue && <p className="text-xs font-medium text-amber-300 flex items-center gap-1"><CalendarClock className="h-3.5 w-3.5" /> Your monthly payment due day is within 7 days. Check your provider for the amount due.</p>}
           {setting && !setting.show_notices && <p className="text-xs text-slate-500 flex items-center gap-1"><BellOff className="h-3.5 w-3.5" /> Account warnings are hidden.</p>}
-          <button type="button" onClick={beginEditing} className="text-xs font-semibold text-indigo-300 hover:text-indigo-200">{hasConfiguration ? 'Edit account context' : 'Set balance or due dates'}</button>
+          </div>
+          <div className="accounts-card-actions">{leadingAction}<button type="button" onClick={beginEditing} className="accounts-card-action accounts-card-action--settings">Account settings</button></div>
         </div>
       ) : (
         <div className="space-y-3">

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import { getExpandedCapBounds } from './liquidGlassCapGeometry'
+import { getCapBounds } from './liquidGlassCapGeometry'
 
 type LiquidGlassSwitcherProps = {
   activeKey: string
@@ -8,6 +8,8 @@ type LiquidGlassSwitcherProps = {
   children: ReactNode
   as?: 'div' | 'nav'
   role?: string
+  elementRef?: (node: HTMLElement | null) => void
+  dataContrast?: string
 }
 
 function positionCap(container: HTMLElement, target: HTMLElement) {
@@ -28,14 +30,15 @@ function positionCap(container: HTMLElement, target: HTMLElement) {
     const containerRect = container.getBoundingClientRect()
     x = target.getBoundingClientRect().left - containerRect.left - container.clientLeft
   }
-  // Expand the lens by 5px on each side, keeping both ends inside the track.
-  const cap = getExpandedCapBounds(container.clientWidth, x, target.offsetWidth)
+  // The selected item's padding already provides breathing room for the lens.
+  // Extra width here would cover the adjacent option on compact switchers.
+  const cap = getCapBounds(container.clientWidth, x, target.offsetWidth)
   container.style.setProperty('--cap-x', `${cap.x}px`)
   container.style.setProperty('--cap-w', `${cap.width}px`)
 }
 
 /** Sliding liquid-glass cap for existing navigation and selection controls. */
-export default function LiquidGlassSwitcher({ activeKey, label, className = '', children, as = 'div', role }: LiquidGlassSwitcherProps) {
+export default function LiquidGlassSwitcher({ activeKey, label, className = '', children, as = 'div', role, elementRef, dataContrast }: LiquidGlassSwitcherProps) {
   const containerRef = useRef<HTMLElement>(null)
   const activeKeyRef = useRef(activeKey)
   const previousIndexRef = useRef(-1)
@@ -121,7 +124,8 @@ export default function LiquidGlassSwitcher({ activeKey, label, className = '', 
     }
   }, [])
 
-  const sharedProps = { className: `liquid-switcher ${className}`, 'aria-label': label }
-  if (as === 'nav') return <nav ref={node => { containerRef.current = node }} {...sharedProps}>{children}</nav>
-  return <div ref={node => { containerRef.current = node }} {...sharedProps} role={role ?? 'group'}>{children}</div>
+  const setContainer = (node: HTMLElement | null) => { containerRef.current = node; elementRef?.(node) }
+  const sharedProps = { className: `liquid-switcher ${className}`, 'aria-label': label, 'data-contrast': dataContrast }
+  if (as === 'nav') return <nav ref={setContainer} {...sharedProps}>{children}</nav>
+  return <div ref={setContainer} {...sharedProps} role={role ?? 'group'}>{children}</div>
 }

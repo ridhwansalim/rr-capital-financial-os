@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import AnimatedNumber from '../components/motion/AnimatedNumber'
+import { useCallback, useMemo } from 'react'
 import { Info, Loader2, ShieldCheck } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { safeCaughtErrorMessage } from '../lib/safeErrorMessages'
+import { usePageSnapshot } from '../lib/pageData'
 import { toIndiaDateInputValue, indiaDateStartToIso, indiaDateExclusiveEndToIso } from '../lib/financeDate'
 import { isEligiblePersonalScoreTransaction, lastThreeCompleteMonths, scoreFinancialHealth, type FinancialHealthResult } from '../lib/financialHealth'
 import PageHeader from '../components/PageHeader'
+import { loadSavingsVaults } from '../lib/savingsVaults'
+import { vaultFinancialPosition } from '../lib/vaultAccounting'
 
 type TransactionRow = {
   id: string; amount: number; fee_amount: number | null; from_account_id: string | null; to_account_id: string | null
@@ -20,22 +23,14 @@ const indiaMonthKey = (value: string) => {
 }
 
 export default function FinancialHealthScore() {
-  const [result, setResult] = useState<FinancialHealthResult | null>(null)
-  const [period, setPeriod] = useState<{ start: string; endExclusive: string; months: string[] } | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
   const today = useMemo(() => toIndiaDateInputValue(), [])
 
-  useEffect(() => {
-    let active = true
-    const load = async () => {
-      setLoading(true); setError('')
-      try {
+  const loadData=useCallback(async():Promise<{result:FinancialHealthResult|null;period:ReturnType<typeof lastThreeCompleteMonths>;notice:string}>=>{
         const range = lastThreeCompleteMonths(today)
-        setPeriod(range)
-        const [excludedResult, accountResult] = await Promise.all([
+        const [excludedResult, accountResult, vaults] = await Promise.all([
           supabase.rpc('financial_health_excluded_transaction_ids'),
           supabase.from('accounts').select('id, type, credit_limit'),
+          loadSavingsVaults(),
         ])
         const { data: excludedRows, error: excludedError } = excludedResult
         if (excludedError) throw excludedError
@@ -53,7 +48,7 @@ export default function FinancialHealthScore() {
           for (let offset = 0; ; offset += pageSize) {
             const { data, error: transactionError } = await supabase.from('transactions')
               .select('id, amount, fee_amount, from_account_id, to_account_id, tagged_profile_id, contact_id, description, status, created_at')
-              .eq('status', 'COMPLETED')
+              .eq('status', 'COMPLETED').is('savings_vault_movement_id',null)
               .gte('created_at', indiaDateStartToIso(range.start))
               .lt('created_at', indiaDateExclusiveEndToIso(range.endExclusive.slice(0, 10)))
               .order('created_at', { ascending: true }).range(offset, offset + pageSize - 1)
@@ -85,24 +80,19 @@ export default function FinancialHealthScore() {
           totals.entries++
         }
         if ([...monthly.values()].some(month => month.entries === 0)) {
-          if (active) { setResult(null); setError('Not enough history yet. The score needs eligible personal entries in each of the last three complete months.') }
-          return
+          return {result:null,period:range,notice:'Not enough history yet. The score needs eligible personal entries in each of the last three complete months.'}
         }
         const income = [...monthly.values()].reduce((sum, month) => sum + month.income, 0)
         const expenses = [...monthly.values()].reduce((sum, month) => sum + month.expenses, 0)
-        const liquidBalance = ownAccounts.filter(account => LIQUID_TYPES.has(account.type)).reduce((sum, account) => sum + (accountBalances.get(account.id) || 0), 0)
+        const liquidBalance = vaultFinancialPosition(vaults,ownAccounts.filter(account => LIQUID_TYPES.has(account.type)).reduce((sum, account) => sum + (accountBalances.get(account.id) || 0), 0)).spendableBalance
         const creditAccounts = ownAccounts.filter(account => CREDIT_TYPES.has(account.type) && Number(account.credit_limit) > 0)
         const creditLimit = creditAccounts.reduce((sum, account) => sum + Number(account.credit_limit), 0)
         const creditOutstanding = creditAccounts.reduce((sum, account) => sum + Math.max(0, -(accountBalances.get(account.id) || 0)), 0)
         const nextResult = scoreFinancialHealth({ liquidBalance, monthlyExpenses: expenses / 3, income, expenses, creditOutstanding, creditLimit, hasCreditLine: creditAccounts.length > 0 })
-        if (active) setResult(nextResult)
-      } catch (loadError) {
-        if (active) setError(safeCaughtErrorMessage(loadError, 'Could not calculate the private score. Refresh and try again.'))
-      } finally { if (active) setLoading(false) }
-    }
-    void load()
-    return () => { active = false }
-  }, [today])
+        return {result:nextResult,period:range,notice:''}
+  },[today])
+  const snapshot=usePageSnapshot(`financial-health:${today}`,loadData)
+  const result=snapshot.data?.result || null,period=snapshot.data?.period || null,error=snapshot.error || snapshot.data?.notice || '',loading=snapshot.isLoading
 
   return <div className="page-shell space-y-6">
     <PageHeader title="Financial wellness" description="A private, transparent indicator calculated from your personal recorded activity." />
@@ -111,7 +101,7 @@ export default function FinancialHealthScore() {
       : result && <>
         <section className="surface-panel rounded-3xl border-emerald-400/15 bg-gradient-to-br from-emerald-500/10 to-white/[0.03] p-6 md:p-8">
           <div className="flex items-center gap-2 text-sm text-emerald-200"><ShieldCheck className="h-4 w-4" />Private wellness indicator</div>
-          <div className="mt-3 flex items-end gap-2"><span className="text-6xl font-semibold tracking-tight">{result.score ?? '-'}</span>{result.score !== null && <span className="pb-2 text-slate-400">/ 100</span>}</div>
+          <div className="mt-3 flex items-end gap-2"><span className="text-6xl font-semibold tracking-tight">{result.score === null ? '-' : <AnimatedNumber value={result.score} format={value => String(Math.round(value))} />}</span>{result.score !== null && <span className="pb-2 text-slate-400">/ 100</span>}</div>
           <p className="mt-2 text-sm text-slate-400">Based on {result.applicableFactors} of 3 applicable factors | {period?.months[0]} through {period?.months[2]}</p>
           {result.score === null && <p className="mt-3 text-sm text-amber-200">At least two factors need enough personal data before a score can be shown.</p>}
         </section>

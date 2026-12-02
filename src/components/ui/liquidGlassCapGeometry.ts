@@ -1,11 +1,10 @@
-/** Expand a switcher's active cap while keeping it inside the track edges. */
-export function getExpandedCapBounds(trackWidth: number, targetX: number, targetWidth: number) {
-  const edgeInset = 2
-  const expansion = 5
-  const maxWidth = Math.max(0, trackWidth - edgeInset * 2)
-  const width = Math.min(targetWidth + expansion * 2, maxWidth)
-  const maxX = Math.max(edgeInset, trackWidth - edgeInset - width)
-  const x = Math.min(maxX, Math.max(edgeInset, targetX - expansion))
+/** Fit the cap to its selected item, clipping at the track rather than shifting into a neighbour. */
+export function getCapBounds(trackWidth: number, targetX: number, targetWidth: number) {
+  const safeTrackWidth = Math.max(0, trackWidth)
+  const edgeInset = Math.min(2, safeTrackWidth / 2)
+  const trackEnd = safeTrackWidth - edgeInset
+  const x = Math.min(trackEnd, Math.max(edgeInset, targetX))
+  const end = Math.min(trackEnd, Math.max(x, targetX + Math.max(0, targetWidth)))
 
-  return { x, width }
+  return { x, width: end - x }
 }

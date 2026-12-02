@@ -1,7 +1,10 @@
+import AppSelect from '../components/ui/AppSelect'
+import AnimatedNumber from '../components/motion/AnimatedNumber'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Loader2, Plus, RotateCcw, Trash2, WalletCards } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { usePageSnapshot } from '../lib/pageData'
 import { useOptionalFeatures } from '../lib/optionalFeatures'
 import { formatIndiaDate, indiaDateStartToIso, toIndiaDateInputValue } from '../lib/financeDate'
 import { buildReportPath } from '../lib/reportNavigation'
@@ -23,58 +26,38 @@ const dateKey = (date: Date) => date.toISOString().slice(0, 10)
 
 export default function Budgets() {
   const { flags, loading: flagsLoading } = useOptionalFeatures()
-  const [categories, setCategories] = useState<Category[]>([])
-  const [envelopes, setEnvelopes] = useState<Envelope[]>([])
-  const [expenses, setExpenses] = useState<Expense[]>([])
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const [formError, setError] = useState('')
   const [month, setMonth] = useState(() => monthStart(new Date()))
   const [categoryId, setCategoryId] = useState('')
   const [amount, setAmount] = useState('')
   const [rollover, setRollover] = useState(false)
 
-  const load = useCallback(async () => {
-    const [{ data: cats, error: catsError }, { data: rows, error: rowsError }] = await Promise.all([
+  const loadData=useCallback(async()=>{
+    const [categories,envelopes]=await Promise.all([
       supabase.from('transaction_categories').select('id,name,color').order('name'),
       supabase.from('budget_envelopes').select('id,category_id,monthly_limit,rollover_enabled,created_at').order('created_at'),
     ])
-    if (catsError || rowsError) {
-      setError(safeBackendErrorMessage(catsError || rowsError, 'Could not load budgets.'))
-      setLoading(false)
-      return
-    }
-    setError('')
-    const next = (rows || []) as Envelope[]
-    setCategories((cats || []) as Category[])
-    setEnvelopes(next)
-    if (next.length) {
-      const earliest = new Date(Math.min(...next.map(row => new Date(row.created_at).getTime())))
-      const from = dateKey(monthStart(earliest))
-      const pageSize = 1000
-      const all: Expense[] = []
-      for (let start = 0; ; start += pageSize) {
-        const { data, error: pageError } = await supabase.from('transactions')
-          .select('id,category_id,amount,fee_amount,created_at,from_account_id,to_account_id,contact_id,tagged_profile_id,status')
-          .eq('status', 'COMPLETED').not('from_account_id', 'is', null).is('to_account_id', null)
-          .is('contact_id', null).is('tagged_profile_id', null)
-          .gte('created_at', indiaDateStartToIso(from)).order('created_at').order('id').range(start, start + pageSize - 1)
-        if (pageError) { setError(safeBackendErrorMessage(pageError, 'Could not load budget activity.')); setLoading(false); return }
-        const page = (data || []) as Expense[]
-        all.push(...page)
-        if (page.length < pageSize) break
+    if(categories.error || envelopes.error) throw categories.error || envelopes.error
+    const next=(envelopes.data || []) as Envelope[],expenses:Expense[]=[]
+    if(next.length){
+      const from=dateKey(monthStart(new Date(Math.min(...next.map(row=>new Date(row.created_at).getTime())))))
+      for(let offset=0;;offset+=1000){
+        const result=await supabase.from('transactions').select('id,category_id,amount,fee_amount,created_at,from_account_id,to_account_id,contact_id,tagged_profile_id,status')
+          .eq('status','COMPLETED').is('savings_vault_movement_id',null).not('from_account_id','is',null).is('to_account_id',null).is('contact_id',null).is('tagged_profile_id',null)
+          .gte('created_at',indiaDateStartToIso(from)).order('created_at').order('id').range(offset,offset+999)
+        if(result.error) throw result.error
+        const rows=(result.data || []) as Expense[];expenses.push(...rows)
+        if(rows.length<1000) break
       }
-      setExpenses(all)
-    } else setExpenses([])
-    setLoading(false)
-  }, [])
+    }
+    return {categories:(categories.data || []) as Category[],envelopes:next,expenses}
+  },[])
+  const snapshot=usePageSnapshot('budgets',loadData,!flagsLoading && Boolean(flags.budgets))
+  const categories=snapshot.data?.categories || [],envelopes=snapshot.data?.envelopes || [],expenses=snapshot.data?.expenses || []
+  const loading=snapshot.isLoading,error=formError || snapshot.error || ''
+  const load=useCallback(()=>{setError('');return snapshot.refresh()},[snapshot.refresh])
 
-  useEffect(() => {
-    if (flagsLoading || !flags.budgets) return
-    let active = true
-    queueMicrotask(() => { if (active) void load() })
-    return () => { active = false }
-  }, [flagsLoading, flags.budgets, load])
   const summaries = useMemo(() => {
     const currentMonth = monthStart(month)
     return envelopes.map(envelope => {
@@ -139,9 +122,9 @@ export default function Budgets() {
         return <article key={envelope.id} className="surface-panel rounded-3xl p-5">
           <div className="flex justify-between items-start gap-3"><div className="flex items-center gap-3 min-w-0"><span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: category?.color || '#64748b' }} /><div><h3 className="font-semibold truncate">{category?.name || 'Category removed'}</h3><p className="text-xs text-slate-500">Monthly plan {envelope.rollover_enabled ? '· rollover on' : ''}</p></div></div>
             <button type="button" onClick={() => void deleteEnvelope(envelope.id)} aria-label={`Delete ${category?.name || 'budget'} envelope`} className="p-2 text-slate-500 hover:text-rose-300"><Trash2 className="w-4 h-4" /></button></div>
-          <div className="mt-5 flex justify-between items-end"><div><p className="text-xs text-slate-400">Spent</p><p className="text-xl font-bold">{money(spent)}</p></div><div className="text-right"><p className="text-xs text-slate-400">Remaining</p><p className={`text-lg font-semibold ${remaining < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>{money(remaining)}</p></div></div>
+          <div className="mt-5 flex justify-between items-end"><div><p className="text-xs text-slate-400">Spent</p><p className="text-xl font-bold">{<AnimatedNumber value={Number(spent)} format={(_motionAmount) => money(_motionAmount)} />}</p></div><div className="text-right"><p className="text-xs text-slate-400">Remaining</p><p className={`text-lg font-semibold ${remaining < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>{<AnimatedNumber value={Number(remaining)} format={(_motionAmount) => money(_motionAmount)} />}</p></div></div>
           <div className="mt-3 h-2 rounded-full bg-white/10 overflow-hidden"><div className={`h-full rounded-full ${remaining < 0 ? 'bg-rose-400' : 'bg-emerald-400'}`} style={{ width: `${percent}%` }} /></div>
-          <div className="mt-3 flex justify-between text-xs text-slate-500"><span>Plan {money(Number(envelope.monthly_limit))}{carryover > 0 ? ` + ${money(carryover)} carryover` : ''}</span><Link to={reportTo} className="text-emerald-300 hover:text-emerald-200">View expenses</Link></div>
+          <div className="mt-3 flex justify-between text-xs text-slate-500"><span>Plan {<AnimatedNumber value={Number(Number(envelope.monthly_limit))} format={(_motionAmount) => money(_motionAmount)} />}{carryover > 0 ? ` + ${money(carryover)} carryover` : ''}</span><Link to={reportTo} className="text-emerald-300 hover:text-emerald-200">View expenses</Link></div>
         </article>
       })}
       {!summaries.length && <div className="md:col-span-2 rounded-3xl border border-dashed border-white/15 p-8 text-center"><p className="font-semibold">No envelopes yet</p><p className="text-sm text-slate-400 mt-2">Create one below after adding expense categories in Reports.</p></div>}
@@ -151,7 +134,7 @@ export default function Budgets() {
       <h2 className="text-lg font-semibold flex items-center gap-2"><Plus className="w-5 h-5 text-emerald-400" />Add or update an envelope</h2>
       <p className="text-xs text-slate-400 mt-1 mb-4">Only completed, categorized personal expenses count. Transfers and contact-linked entries are excluded.</p>
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">
-        <label className="text-xs text-slate-400">Category<select value={categoryId} onChange={event => setCategoryId(event.target.value)} className="mt-1 w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-sm text-white"><option value="">Choose category</option>{categories.map(item => <option key={item.id} value={item.id}>{item.name}{envelopes.some(envelope => envelope.category_id === item.id) ? ' · update' : ''}</option>)}</select></label>
+        <label className="text-xs text-slate-400">Category<AppSelect value={categoryId} onChange={event => setCategoryId(event.target.value)} className="mt-1 w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-sm text-white"><option value="">Choose category</option>{categories.map(item => <option key={item.id} value={item.id}>{item.name}{envelopes.some(envelope => envelope.category_id === item.id) ? ' · update' : ''}</option>)}</AppSelect></label>
         <label className="text-xs text-slate-400">Monthly amount<input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="0.00" className="mt-1 w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-sm text-white" /></label>
         <button type="button" disabled={saving || !categoryId || !amount} onClick={() => void saveEnvelope()} className="h-11 rounded-xl bg-emerald-500 px-5 font-semibold text-slate-950 disabled:opacity-40">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save envelope'}</button>
       </div>

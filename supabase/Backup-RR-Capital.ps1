@@ -30,7 +30,8 @@ if (-not (Test-Path -LiteralPath $NpxExecutable -PathType Leaf)) {
   throw 'The configured npx executable does not exist.'
 }
 
-$VersionOutput = @(& $NpxExecutable --offline --yes "supabase@$CliVersion" --version 2>$null)
+$VersionCommand = '""{0}" --offline --yes "supabase@{1}" --version 2>nul"' -f $NpxExecutable, $CliVersion
+$VersionOutput = @(& $env:ComSpec /d /c $VersionCommand)
 $VersionExitCode = $LASTEXITCODE
 $VersionLines = @($VersionOutput | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
 if ($VersionExitCode -ne 0 -or $VersionLines.Count -ne 1 -or $VersionLines[0] -ne $CliVersion) {

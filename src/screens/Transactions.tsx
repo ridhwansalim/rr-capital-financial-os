@@ -1,3 +1,4 @@
+import AppSelect from '../components/ui/AppSelect'
 import { useEffect, useState } from "react"
 import { supabase } from "@/lib/supabase"
 import { localDB } from "@/lib/db"
@@ -38,6 +39,7 @@ export default function Transactions() {
 
     // 1. Save locally to Dexie (Offline First)
     await localDB.outbox.add({
+      queued_at:new Date().toISOString(),
       request_id: crypto.randomUUID(),
       owner_id: session.user.id,
       from_account_id: fromAccount || null,
@@ -72,7 +74,7 @@ export default function Transactions() {
         {/* FROM Account */}
         <div className="flex flex-col gap-1.5">
           <label className="text-sm font-semibold text-slate-700">From (Source)</label>
-          <select 
+          <AppSelect 
             required 
             value={fromAccount} 
             onChange={(e) => setFromAccount(e.target.value)}
@@ -82,13 +84,13 @@ export default function Transactions() {
             {accounts.map(a => (
               <option key={a.id} value={a.id}>{a.name}</option>
             ))}
-          </select>
+          </AppSelect>
         </div>
 
         {/* TO Account */}
         <div className="flex flex-col gap-1.5">
           <label className="text-sm font-semibold text-slate-700">To (Destination)</label>
-          <select 
+          <AppSelect 
             required 
             value={toAccount} 
             onChange={(e) => setToAccount(e.target.value)}
@@ -98,7 +100,7 @@ export default function Transactions() {
             {accounts.map(a => (
               <option key={a.id} value={a.id}>{a.name}</option>
             ))}
-          </select>
+          </AppSelect>
         </div>
 
         {/* AMOUNT & FEE */}

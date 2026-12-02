@@ -1,4 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { createThemeReveal, type ThemeRevealOptions } from '../lib/themeReveal'
 import { supabase } from '../lib/supabase'
 
 export type ThemeMode = 'light' | 'dark'
@@ -22,12 +24,14 @@ function applyThemeToDocument(mode: ThemeMode) {
 
 interface ThemeContextType {
   themeMode: ThemeMode
-  setTheme: (mode: ThemeMode) => void
+  setTheme: (mode: ThemeMode, options?: ThemeRevealOptions) => void
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const reveal = useRef<ReturnType<typeof createThemeReveal> | null>(null)
+  if (!reveal.current) reveal.current = createThemeReveal()
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('rr_theme_mode')
     const normalized = normalizeThemeMode(saved)
@@ -35,22 +39,25 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return normalized
   })
 
-  const setTheme = useCallback((mode: ThemeMode) => {
-    localStorage.setItem('rr_theme_mode', mode)
+  const requestedMode = useRef(themeMode)
+  const setTheme = useCallback((mode: ThemeMode, options?: ThemeRevealOptions) => {
+    if (mode === requestedMode.current) return
+    requestedMode.current = mode
+    try { localStorage.setItem('rr_theme_mode', mode) } catch { /* The current session can still switch themes. */ }
     const apply = () => {
       applyThemeToDocument(mode)
-      setThemeMode(mode)
+      if (options?.origin) flushSync(() => setThemeMode(mode))
+      else setThemeMode(mode)
     }
 
-    const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => { finished: Promise<void> }
-    }
-    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (doc.startViewTransition && !prefersReducedMotion) {
-      doc.startViewTransition(apply)
-    } else {
-      apply()
-    }
+    void reveal.current?.run(apply, options)
+  }, [])
+
+  useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)')
+    const finish = () => { if (media.matches) reveal.current?.cancel(true) }
+    media.addEventListener('change', finish)
+    return () => { media.removeEventListener('change', finish); reveal.current?.cancel() }
   }, [])
 
   useEffect(() => {
@@ -61,6 +68,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       })
     })
   }, [setTheme])
+
+  useEffect(()=>{const reset=()=>setTheme('dark');window.addEventListener('rr:profile-reset',reset);return()=>window.removeEventListener('rr:profile-reset',reset)},[setTheme])
 
   useEffect(() => applyThemeToDocument(themeMode), [themeMode])
 

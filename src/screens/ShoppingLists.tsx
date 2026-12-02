@@ -1,7 +1,9 @@
+import AnimatedNumber from '../components/motion/AnimatedNumber'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { Archive, Check, Loader2, Plus, ShoppingBasket, Trash2, Undo2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { usePageSnapshot } from '../lib/pageData'
 import { useOptionalFeatures } from '../lib/optionalFeatures'
 import { safeBackendErrorMessage } from '../lib/safeErrorMessages'
 import PageHeader from '../components/PageHeader'
@@ -13,31 +15,24 @@ const money = (value: number) => `₹${value.toLocaleString('en-IN', { minimumFr
 
 export default function ShoppingLists() {
   const { flags, loading: flagsLoading } = useOptionalFeatures()
-  const [lists, setLists] = useState<ShoppingList[]>([])
-  const [items, setItems] = useState<ShoppingItem[]>([])
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const [formError, setError] = useState('')
   const [newListName, setNewListName] = useState('')
   const [drafts, setDrafts] = useState<Record<string, { name: string; quantity: string; cost: string }>>({})
   const [editing, setEditing] = useState<ShoppingItem | null>(null)
 
-  const load = useCallback(async () => {
-    const [listResult, itemResult] = await Promise.all([
-      supabase.from('shopping_lists').select('id,name,archived_at,created_at').order('archived_at', { ascending: true, nullsFirst: true }).order('created_at', { ascending: false }),
+  const loadData=useCallback(async()=>{
+    const [lists,items]=await Promise.all([
+      supabase.from('shopping_lists').select('id,name,archived_at,created_at').order('archived_at',{ascending:true,nullsFirst:true}).order('created_at',{ascending:false}),
       supabase.from('shopping_list_items').select('id,list_id,name,quantity,expected_cost,purchased').order('created_at'),
     ])
-    if (listResult.error || itemResult.error) setError(safeBackendErrorMessage(listResult.error || itemResult.error, 'Could not load shopping lists.'))
-    else { setError(''); setLists((listResult.data || []) as ShoppingList[]); setItems((itemResult.data || []) as ShoppingItem[]) }
-    setLoading(false)
-  }, [])
-
-  useEffect(() => {
-    if (flagsLoading || !flags.shopping_lists) return
-    let active = true
-    queueMicrotask(() => { if (active) void load() })
-    return () => { active = false }
-  }, [flagsLoading, flags.shopping_lists, load])
+    if(lists.error || items.error) throw lists.error || items.error
+    return {lists:(lists.data || []) as ShoppingList[],items:(items.data || []) as ShoppingItem[]}
+  },[])
+  const snapshot=usePageSnapshot('shopping-lists',loadData,!flagsLoading && Boolean(flags.shopping_lists))
+  const lists=snapshot.data?.lists || [],items=snapshot.data?.items || []
+  const loading=snapshot.isLoading,error=formError || snapshot.error || ''
+  const load=useCallback(()=>{setError('');return snapshot.refresh()},[snapshot.refresh])
 
   if (!flagsLoading && !flags.shopping_lists) return <Navigate to="/" replace />
   if (flagsLoading || loading) return <div className="p-6 min-h-[50vh] grid place-items-center text-slate-400"><Loader2 className="animate-spin" aria-label="Loading shopping lists" /></div>
@@ -116,7 +111,7 @@ export default function ShoppingLists() {
       {rows.length > 0 && <ul className="mt-4 divide-y divide-white/5">{rows.map(item => <li key={item.id} className="flex items-center gap-3 py-3">
         <button type="button" aria-pressed={item.purchased} aria-label={`${item.purchased ? 'Uncheck' : 'Mark purchased'} ${item.name}`} onClick={() => void togglePurchased(item)} className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg border ${item.purchased ? 'border-emerald-400 bg-emerald-400 text-slate-950' : 'border-white/20 text-transparent hover:border-emerald-300'}`}><Check className="h-4 w-4" /></button>
         {editing?.id === item.id ? <form onSubmit={event => void saveEdit(event)} className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4"><input autoFocus value={editing.name} onChange={event => setEditing({ ...editing, name: event.target.value })} className={inputClass} aria-label="Edit item name" /><input type="number" min="0.01" step="0.01" value={editing.quantity} onChange={event => setEditing({ ...editing, quantity: Number(event.target.value) })} className={inputClass} aria-label="Edit quantity" /><input type="number" min="0.01" step="0.01" value={editing.expected_cost ?? ''} onChange={event => setEditing({ ...editing, expected_cost: event.target.value ? Number(event.target.value) : null })} className={inputClass} aria-label="Edit expected cost" placeholder="No estimate" /><div className="flex gap-2"><button type="submit" className="rounded-lg bg-emerald-400 px-3 text-xs font-semibold text-slate-950">Save</button><button type="button" onClick={() => setEditing(null)} className="rounded-lg border border-white/10 px-3 text-xs">Cancel</button></div></form> : <>
-          <div className={`min-w-0 flex-1 ${item.purchased ? 'text-slate-500 line-through' : 'text-slate-200'}`}><span className="font-medium">{item.name}</span><span className="ml-2 text-xs text-slate-500">× {Number(item.quantity).toLocaleString('en-IN')}</span></div>{item.expected_cost !== null && <span className="text-xs text-slate-400">{money(Number(item.expected_cost))}</span>}<button type="button" onClick={() => setEditing(item)} className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-slate-400 hover:text-white">Edit</button><button type="button" onClick={() => void deleteItem(item)} aria-label={`Delete ${item.name}`} className="p-1 text-slate-500 hover:text-rose-300"><Trash2 className="h-4 w-4" /></button>
+          <div className={`min-w-0 flex-1 ${item.purchased ? 'text-slate-500 line-through' : 'text-slate-200'}`}><span className="font-medium">{item.name}</span><span className="ml-2 text-xs text-slate-500">× {<AnimatedNumber value={Number(Number(item.quantity))} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN')} />}</span></div>{item.expected_cost !== null && <span className="text-xs text-slate-400">{<AnimatedNumber value={Number(Number(item.expected_cost))} format={(_motionAmount) => money(_motionAmount)} />}</span>}<button type="button" onClick={() => setEditing(item)} className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-slate-400 hover:text-white">Edit</button><button type="button" onClick={() => void deleteItem(item)} aria-label={`Delete ${item.name}`} className="p-1 text-slate-500 hover:text-rose-300"><Trash2 className="h-4 w-4" /></button>
         </>}
       </li>)}</ul>}
       {!list.archived_at && <div className="mt-4 rounded-2xl border border-dashed border-white/10 p-3"><div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_100px_130px_auto] items-end"><label className="col-span-2 text-[11px] text-slate-400 sm:col-span-1">Item<input maxLength={120} value={draft.name} onChange={event => updateDraft({ name: event.target.value })} placeholder="Add an item" className={inputClass} /></label><label className="text-[11px] text-slate-400">Quantity<input type="number" min="0.01" step="0.01" value={draft.quantity} onChange={event => updateDraft({ quantity: event.target.value })} className={inputClass} /></label><label className="text-[11px] text-slate-400">Expected cost (optional)<input inputMode="decimal" value={draft.cost} onChange={event => updateDraft({ cost: event.target.value })} placeholder="₹" className={inputClass} /></label><button type="button" disabled={saving || !draft.name.trim()} onClick={() => void addItem(list.id)} aria-label={`Add item to ${list.name}`} className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-emerald-400/15 px-3 text-xs font-semibold text-emerald-200 disabled:opacity-40"><Plus className="h-4 w-4" />Add</button></div></div>}

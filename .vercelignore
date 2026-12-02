@@ -18,3 +18,6 @@ docs/
 e2e/
 .tmp-supabase-cli/
 supabase/
+
+.qa-checkpoints/
+.ota-web-bundle/

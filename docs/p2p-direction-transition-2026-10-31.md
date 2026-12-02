@@ -1,0 +1,5 @@
+# P2P direction transition
+
+I Lent/I Borrowed updates direction immediately while crossfading the person/account labels with 280ms opacity and 360ms ease-out movement. Both label texts share one grid cell so dimensions stay fixed. Inactive labels are aria-hidden; form controls are never remounted or cleared. Reduced-motion preference uses the existing global near-zero motion policy.
+
+Four focused tests passed across light/dark desktop/mobile: rapid direction changes, amount/description/account/date preservation, original input node retained, no layout jump, animation endpoint, reduced motion and no mutations. Six existing compact modal tests passed. Initial new-test assertions were corrected for the existing 0.01ms reduced-motion policy and to await the exact animation endpoint; app motion was unchanged. Prior source snapshot: design-backups/before_p2p_direction_transition_20261031. Same refinement awaits user inspection. APK receipt: .qa-checkpoints/p2p-direction-transition-build-20261031.json.

@@ -91,8 +91,10 @@ SELECT ok(
      FROM pg_proc p WHERE p.oid = 'public.request_settlement(uuid,uuid,uuid,numeric,integer,date)'::regprocedure)
   AND (SELECT p.prosecdef AND p.proconfig @> ARRAY['search_path=public, pg_temp']
      FROM pg_proc p WHERE p.oid = 'private.request_settlement(uuid,uuid,uuid,numeric,integer,date)'::regprocedure)
-  AND (SELECT NOT p.prosecdef AND p.proconfig @> ARRAY['search_path=public, pg_temp']
+  AND (SELECT p.prosecdef AND p.proconfig @> ARRAY['search_path=pg_catalog, public, private, pg_temp']
      FROM pg_proc p WHERE p.oid = 'public.accept_settlement(uuid,uuid,uuid)'::regprocedure)
+  AND (SELECT p.prosecdef AND p.proconfig @> ARRAY['search_path=pg_catalog, public, private, pg_temp']
+     FROM pg_proc p WHERE p.oid = 'public.accept_p2p_request(uuid,uuid,uuid)'::regprocedure)
   AND (SELECT p.prosecdef AND p.proconfig @> ARRAY['search_path=public, pg_temp']
      FROM pg_proc p WHERE p.oid = 'private.accept_settlement(uuid,uuid,uuid)'::regprocedure)
   AND NOT has_function_privilege('anon', 'public.request_settlement(uuid,uuid,uuid,numeric,integer,date)', 'EXECUTE')
@@ -102,11 +104,16 @@ SELECT ok(
   AND has_function_privilege('authenticated', 'private.request_settlement(uuid,uuid,uuid,numeric,integer,date)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.accept_settlement(uuid,uuid,uuid)', 'EXECUTE')
   AND NOT has_function_privilege('public', 'public.accept_settlement(uuid,uuid,uuid)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.accept_settlement(uuid,uuid,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.accept_p2p_request(uuid,uuid,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('public', 'public.accept_p2p_request(uuid,uuid,uuid)', 'EXECUTE')
+  AND has_function_privilege('authenticated', 'public.accept_p2p_request(uuid,uuid,uuid)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.accept_p2p_request(uuid,uuid,uuid)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'private.accept_settlement(uuid,uuid,uuid)', 'EXECUTE')
   AND NOT has_function_privilege('public', 'private.accept_settlement(uuid,uuid,uuid)', 'EXECUTE')
   AND has_function_privilege('authenticated', 'private.accept_settlement(uuid,uuid,uuid)', 'EXECUTE')
   AND has_function_privilege('authenticated', 'public.accept_settlement(uuid,uuid,uuid)', 'EXECUTE'),
-  'settlement RPC wrappers are invoker-only with fixed search paths and authenticated-only access'
+  'settlement and P2P acceptance wrappers are SECURITY DEFINER with pinned search paths and scoped access'
 );
 
 SET LOCAL ROLE authenticated;

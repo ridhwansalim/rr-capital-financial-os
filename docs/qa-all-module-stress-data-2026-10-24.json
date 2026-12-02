@@ -1,0 +1,60 @@
+{
+  "verifiedAt": "2026-10-24T05:20:42.651Z",
+  "errors": [],
+  "counts": {
+    "accounts": 12,
+    "categories": 18,
+    "contacts": 24,
+    "transactions": 2175,
+    "completed": 2175,
+    "categorized": 983,
+    "months": 36,
+    "chittis": 18,
+    "personalEmis": 18,
+    "peerEmis": 12,
+    "vaults": 12,
+    "vaultMovements": 156,
+    "goals": 18,
+    "goalContributions": 648,
+    "budgets": 13,
+    "templates": 24,
+    "shoppingLists": 36,
+    "shoppingItems": 288,
+    "archivedLists": 15,
+    "groups": 6,
+    "obligations": 156,
+    "accountHealth": 8,
+    "parsedSources": 48,
+    "parsedCanonical": 36,
+    "parsedPending": 33
+  },
+  "installmentStatuses": {
+    "CHITTI:PAID": 178,
+    "CHITTI:SCHEDULED": 282,
+    "CHITTI:MISSED": 34,
+    "CHITTI:UNCONFIRMED": 22,
+    "BANK_EMI:PAID": 187,
+    "BANK_EMI:MISSED": 23,
+    "BANK_EMI:UNCONFIRMED": 20,
+    "BANK_EMI:SCHEDULED": 286
+  },
+  "balanceChecks": 12,
+  "vaultChecks": 12,
+  "lossMonths": 24,
+  "lowestNet": {
+    "month": "2026-06",
+    "income": 449175,
+    "expense": 5706255.35,
+    "net": -5257080.35
+  },
+  "highestNet": {
+    "month": "2023-11",
+    "income": 27527949.75,
+    "expense": 53723.35,
+    "net": 27474226.4
+  },
+  "phaseErrors": {
+    "main": {},
+    "extra": {}
+  }
+}

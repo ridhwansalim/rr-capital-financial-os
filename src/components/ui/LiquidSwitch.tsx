@@ -51,6 +51,8 @@ export default function LiquidSwitch({
 
   const buttonRef = useRef<HTMLButtonElement>(null)
   const checkedRef = useRef(checked)
+  const latestCheckedRef = useRef(checked)
+  latestCheckedRef.current = checked
   const completeRef = useRef(checked ? 100 : 0)
   const isAnimatingRef = useRef(false)
   const handledInputRef = useRef(false)
@@ -140,6 +142,11 @@ export default function LiquidSwitch({
         settleTimerRef.current = window.setTimeout(() => {
           setActiveState(false, false)
           isAnimatingRef.current = false
+          // Controlled callers may reject a change or wait for authentication.
+          // Reconcile even if their prop did not change during this animation.
+          checkedRef.current = latestCheckedRef.current
+          setComplete(latestCheckedRef.current ? 100 : 0)
+          btn.setAttribute('aria-pressed', String(latestCheckedRef.current))
         }, 50)
       }
 

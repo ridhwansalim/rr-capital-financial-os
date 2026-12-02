@@ -1,0 +1,13 @@
+/* Motion only: no palette, typography, dimensions, or financial content changes. */
+[data-rr-motion="pending"] { opacity: 0; }
+.rr-motion-number { position: relative; display: inline-grid; vertical-align: baseline; font-variant-numeric: tabular-nums; }
+.rr-motion-number__width, .rr-motion-number__shown { grid-area: 1 / 1; }
+.rr-motion-number__width { visibility: hidden; user-select: none; }
+.rr-motion-number__shown { text-align: inherit; }
+.rr-motion-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; user-select: none; }
+html.rr-theme-revealing *, html.rr-theme-revealing *::before, html.rr-theme-revealing *::after { transition: none !important; }
+html.rr-theme-revealing::view-transition-old(root), html.rr-theme-revealing::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.rr-theme-revealing::view-transition-old(root) { z-index: 1; }
+html.rr-theme-revealing::view-transition-new(root) { z-index: 2; }
+html.rr-theme-revealing::view-transition { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { [data-rr-motion="pending"] { opacity: 1; } }

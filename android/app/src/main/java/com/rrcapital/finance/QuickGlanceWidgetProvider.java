@@ -9,7 +9,7 @@ import android.content.Intent;
 import android.util.Log;
 import android.widget.RemoteViews;
 
-/** Compact 2x2 summary of net worth and this month's remaining liquid balance. */
+    /** Compact summary of net worth, available balance, and quick actions. */
 public final class QuickGlanceWidgetProvider extends AppWidgetProvider {
     private static final String TAG = "RRQuickGlanceWidget";
 
@@ -41,18 +41,22 @@ public final class QuickGlanceWidgetProvider extends AppWidgetProvider {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_quick_glance);
         android.content.SharedPreferences summary = context.getSharedPreferences(DashboardWidgetPlugin.PREFS, Context.MODE_PRIVATE);
         boolean signedIn = false;
+        boolean privacyProtected = false;
         String netWorth = "Not available";
-        String safeLeftover = "Not available";
+        String availableBalance = "Not available";
         try {
             signedIn = summary.getBoolean("signed_in", false);
+            privacyProtected = summary.getBoolean("privacy_protected", false);
             netWorth = summary.getString("net_worth", "Not available");
-            safeLeftover = summary.getString("safe_leftover", "Not available");
+            availableBalance = summary.getString("available_balance", "Not available");
         } catch (RuntimeException error) {
             Log.w(TAG, "Widget summary is unavailable; showing safe defaults", error);
         }
-        views.setTextViewText(R.id.glance_net_worth, signedIn ? safeText(netWorth) : "Sign in to view");
-        views.setTextViewText(R.id.glance_safe_leftover, signedIn ? safeText(safeLeftover) : "Not available");
+        views.setTextViewText(R.id.glance_net_worth, !signedIn ? "Sign in to view" : privacyProtected ? "Open app to view" : safeText(netWorth));
+        views.setTextViewText(R.id.glance_safe_leftover, !signedIn ? "Not available" : privacyProtected ? "Open app to view" : safeText(availableBalance));
         views.setOnClickPendingIntent(R.id.widget_quick_glance_root, dashboardIntent(context, id));
+        views.setOnClickPendingIntent(R.id.widget_glance_expense, actionIntent(context, id, "expense", "add-transaction"));
+        views.setOnClickPendingIntent(R.id.widget_glance_spotlight, actionIntent(context, id, "spotlight", "spotlight"));
         return views;
     }
 
@@ -68,6 +72,15 @@ public final class QuickGlanceWidgetProvider extends AppWidgetProvider {
             .setData(android.net.Uri.parse("com.rrcapital.financialos://action/dashboard"))
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(context, id * 10 + 1, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private PendingIntent actionIntent(Context context, int id, String action, String path) {
+        Intent intent = new Intent(context, MainActivity.class)
+            .setAction("com.rrcapital.finance.WIDGET_" + action.toUpperCase())
+            .setData(android.net.Uri.parse("com.rrcapital.financialos://action/" + path))
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(context, id * 10 + action.hashCode(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 }

@@ -1,23 +1,35 @@
-import React, { useState, useEffect, useCallback } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { Wallet, Landmark, CreditCard, Plus, IndianRupee, Loader2, Pencil, Users, Check, ReceiptText } from 'lucide-react'
+import AppSelect from '../components/ui/AppSelect'
+import '../styles/vault-detail.css'
+import AnimatedNumber from '../components/motion/AnimatedNumber'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { Wallet, Landmark, CreditCard, Plus, Loader2, Pencil, Users, ReceiptText, Search, X, ChevronDown, Layers } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import AddAccountModal from '../components/AddAccountModal'
-import EditAccountModal from '../components/EditAccountModal' // <-- New Import
+import EditAccountModal from '../components/EditAccountModal'
 import AccountHealthControls from '../components/AccountHealthControls'
 import { useOptionalFeatures } from '../lib/optionalFeatures'
 import type { AccountHealthSetting } from '../lib/accountHealth'
 import PageHeader from '../components/PageHeader'
 import TransactionModal, { type TransactionDraft } from '../components/TransactionModal'
 import { sharedCreditAvailable } from '../lib/accountRelations'
+import { formatINR } from '../lib/formatCurrency'
+import JointAccountInvitations from '../components/JointAccountInvitations'
+import MaskedVaultBalance from '../components/MaskedVaultBalance'
+import { VaultBalanceStatus, VaultBalanceVisibilityProvider } from '../components/VaultBalanceVisibility'
+import { useSavingsVaults } from '../hooks/useSavingsVaults'
+import type { LoanTerms } from '../lib/loanTerms'
+import { usePageOwnerId, usePageSnapshot } from '../lib/pageData'
+import '../styles/accounts.css'
 
-interface Account {
+interface Account extends LoanTerms {
   id: string
   name: string
   type: 'bank' | 'cash' | 'credit_card' | 'pay_later' | string
   balance: number
   credit_limit: number
   owner_id?: string
+  secondary_owner_id?: string | null
   institution?: string | null
   card_network?: string | null
   credit_limit_group_id?: string | null
@@ -30,289 +42,151 @@ interface Account {
 }
 type AccountMember = { id: string; account_id: string; profile_id: string; invited_by: string; status: string }
 type CreditPool = { id: string; name: string; credit_limit: number }
+type AccountFilter = 'all' | 'bank' | 'cash' | 'wallet' | 'credit' | 'pay_later' | 'loan'
 
 export default function Accounts() {
   const [searchParams] = useSearchParams()
-  const [accounts, setAccounts] = useState<Account[]>([])
-  const [healthSettings, setHealthSettings] = useState<Record<string, AccountHealthSetting>>({})
-  const [members, setMembers] = useState<AccountMember[]>([])
-  const [pendingInvites, setPendingInvites] = useState<AccountMember[]>([])
-  const [currentOwnerId, setCurrentOwnerId] = useState('')
-  const [creditPools, setCreditPools] = useState<CreditPool[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const location = useLocation()
+  const currentOwnerId = usePageOwnerId() || ''
   const [expenseDraft, setExpenseDraft] = useState<TransactionDraft | null>(null)
-  const { flags } = useOptionalFeatures()
+  const { flags, loading: flagsLoading } = useOptionalFeatures()
+  const { vaults } = useSavingsVaults()
   
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [editingAccount, setEditingAccount] = useState<Account | null>(null)
+  const [query, setQuery] = useState('')
+  const [accountFilter, setAccountFilter] = useState<AccountFilter>('all')
+  const focusedAccount = useRef<string | null>(null)
 
-  const fetchAccounts = useCallback(async () => {
-    setIsLoading(true)
-    try {
-      // Fetch the account list, current balances and optional health settings in
-      // parallel. Previously each extra summary waited for the preceding request.
-      const [{ data: { user } }, accountResult, balanceResult, healthResult, memberResult, poolResult] = await Promise.all([
-        supabase.auth.getUser(),
-        supabase.from('accounts').select('id, owner_id, name, type, credit_limit, institution, card_network, credit_limit_group_id, opening_balance, opening_date, statement_day, due_day, notes, last_four').order('name'),
-        supabase.from('account_balances').select('id, balance'),
-        flags.account_health
-          ? supabase.from('account_health_settings').select('account_id, minimum_balance, statement_day, due_day, show_notices')
-          : Promise.resolve({ data: null, error: null }),
-        supabase.from('account_members').select('id,account_id,profile_id,invited_by,status'),
-        supabase.from('shared_credit_limit_groups').select('id,name,credit_limit'),
-      ])
-      const incoming = user ? await supabase.from('account_members').select('id,account_id,profile_id,invited_by,status').eq('profile_id', user.id).eq('status','PENDING') : { data: [] }
-      setPendingInvites((incoming.data || []) as AccountMember[])
-      setMembers((memberResult.data || []) as AccountMember[])
-      setCreditPools((poolResult.data || []) as CreditPool[])
-
-      const { data: accData, error: accError } = accountResult
-      setCurrentOwnerId(user?.id || '')
-      if (accError) throw accError
-      if (!accData || accData.length === 0) {
-        setAccounts([])
-        setHealthSettings({})
-        return
-      }
-
-      const balData = balanceResult.error ? [] : (balanceResult.data || [])
-      if (balanceResult.error) console.warn('Account balances are temporarily unavailable')
-
-      const merged = accData.map(acc => {
-        const matchedBalance = balData.find(b => b.id === acc.id)
-        return {
-          ...acc,
-          balance: matchedBalance ? Number(matchedBalance.balance) : 0,
-          credit_limit: acc.credit_limit || 0
-        }
-      })
-      
-      setAccounts(merged)
-      if (flags.account_health) {
-        if (healthResult.error) throw healthResult.error
-        const accountIds = new Set(merged.map(account => account.id))
-        const settings = (healthResult.data || []).filter(row => accountIds.has(row.account_id))
-        setHealthSettings(Object.fromEntries(settings.map(row => [row.account_id, row as AccountHealthSetting])))
-      } else {
-        setHealthSettings({})
-      }
-    } catch {
-      console.error('Could not load accounts')
-    } finally {
-      setIsLoading(false)
+  const loadAccounts = useCallback(async () => {
+    const [accountResult, balanceResult, healthResult, memberResult, poolResult] = await Promise.all([
+      supabase.from('accounts').select('id, owner_id, secondary_owner_id, name, type, credit_limit, institution, card_network, credit_limit_group_id, opening_balance, opening_date, statement_day, due_day, notes, last_four, loan_original_amount, loan_started_on, loan_ends_on, loan_tenure_months, loan_monthly_emi, loan_interest_rate, loan_interest_type').order('name'),
+      supabase.from('account_balances').select('id, balance'),
+      flags.account_health ? supabase.from('account_health_settings').select('account_id, minimum_balance, statement_day, due_day, show_notices') : Promise.resolve({data:[],error:null}),
+      supabase.from('account_members').select('id,account_id,profile_id,invited_by,status'),
+      supabase.from('shared_credit_limit_groups').select('id,name,credit_limit'),
+    ])
+    for(const result of [accountResult,balanceResult,healthResult,memberResult,poolResult]) if(result.error) throw result.error
+    const balances = new Map((balanceResult.data || []).map(row => [row.id,Number(row.balance)]))
+    const accounts = (accountResult.data || []).map(account => ({...account,balance:balances.get(account.id) ?? 0,credit_limit:account.credit_limit || 0})) as Account[]
+    const participantIds = [...new Set(accounts.filter(account=>account.secondary_owner_id).flatMap(account=>[account.owner_id,account.secondary_owner_id]).filter((id):id is string=>Boolean(id)&&id!==currentOwnerId))]
+    let profileLabels:Record<string,string>={}
+    if(participantIds.length){
+      const labels=await supabase.rpc('profile_labels',{p_profile_ids:participantIds})
+      if(labels.error) throw labels.error
+      profileLabels=Object.fromEntries(((labels.data || []) as {id:string;full_name:string|null;username:string|null}[]).map(row=>[row.id,row.full_name || row.username || 'RR Capital member']))
     }
-  }, [flags.account_health])
+    const ids=new Set(accounts.map(account=>account.id))
+    return {accounts,profileLabels,members:(memberResult.data || []) as AccountMember[],creditPools:(poolResult.data || []) as CreditPool[],healthSettings:Object.fromEntries((healthResult.data || []).filter(row=>ids.has(row.account_id)).map(row=>[row.account_id,row as AccountHealthSetting]))}
+  },[currentOwnerId,flags.account_health])
+  const {data,isLoading,refresh:fetchAccounts}=usePageSnapshot(`accounts:${Boolean(flags.account_health)}`,loadAccounts,!flagsLoading)
+  const accounts=data?.accounts || [],healthSettings=data?.healthSettings || {},members=data?.members || [],profileLabels=data?.profileLabels || {},creditPools=data?.creditPools || []
 
+  const focusId = searchParams.get('focus')
+  useEffect(() => { if (focusId) { focusedAccount.current = null; setQuery(''); setAccountFilter('all') } }, [focusId, location.key])
   useEffect(() => {
-    const timer = window.setTimeout(() => { void fetchAccounts() }, 0)
-    return () => window.clearTimeout(timer)
-  }, [fetchAccounts])
-
-  useEffect(() => {
-    const refresh = () => { void fetchAccounts() }
-    window.addEventListener('rr:financial-data-changed', refresh)
-    return () => window.removeEventListener('rr:financial-data-changed', refresh)
-  }, [fetchAccounts])
-
-  useEffect(() => {
-    const focusId = searchParams.get('focus')
-    if (!focusId || isLoading) return
-    const frame = window.requestAnimationFrame(() => {
+    if (!focusId || isLoading || focusedAccount.current === focusId) return
+    const frame = requestAnimationFrame(() => {
       const target = document.getElementById(`account-${focusId}`)
       if (!target) return
+      focusedAccount.current = focusId
       target.scrollIntoView({ behavior: 'smooth', block: 'center' })
       target.focus({ preventScroll: true })
     })
-    return () => window.cancelAnimationFrame(frame)
-  }, [isLoading, searchParams, accounts])
+    return () => cancelAnimationFrame(frame)
+  }, [focusId, location.key, isLoading, accounts, query, accountFilter])
 
-  const liquidAccounts = accounts.filter(a => a.type === 'bank' || a.type === 'cash' || a.type === 'wallet')
-  const creditAccounts = accounts.filter(a => a.type === 'credit' || a.type === 'credit_card' || a.type === 'pay_later')
-
-  const totalLiquid = liquidAccounts.reduce((sum, acc) => sum + Number(acc.balance), 0)
-  const totalDebt = creditAccounts.reduce((sum, acc) => sum + Math.abs(Number(acc.balance)), 0)
-  const acceptInvite = async (invite: AccountMember) => {
-    const { error } = await supabase.rpc('accept_account_invite', { p_account_member_id: invite.id })
-    if (error) { console.error('Could not accept account invitation'); return }
-    window.dispatchEvent(new Event('rr:financial-data-changed'))
-    void fetchAccounts()
+  const liquidAccounts = accounts.filter(a => ['bank', 'cash', 'wallet'].includes(a.type))
+  const creditAccounts = accounts.filter(a => ['credit', 'credit_card', 'pay_later'].includes(a.type))
+  const loanAccounts = accounts.filter(a => a.type === 'loan')
+  const grossLiquid = liquidAccounts.reduce((sum, acc) => sum + Math.max(0, Number(acc.balance)), 0)
+  const totalLiquid = grossLiquid
+  const totalDebt = creditAccounts.reduce((sum, acc) => sum + Math.max(0, -Number(acc.balance)), 0)
+  const accountJoint = (account: Account) => members.some(member => member.account_id === account.id && member.status === 'ACCEPTED')
+  const accountInvitePending = (account: Account) => Boolean(account.secondary_owner_id) && members.some(member => member.account_id === account.id && member.profile_id === account.secondary_owner_id && member.status === 'PENDING')
+  const accountJointLabel = (account: Account) => {
+    if (account.secondary_owner_id) {
+      const otherOwnerId = account.owner_id === currentOwnerId ? account.secondary_owner_id : account.owner_id
+      return `${accountInvitePending(account) ? 'Invite pending' : 'Joint'} · ${profileLabels[otherOwnerId || ''] || 'co-owner'}`
+    }
+    return accountJoint(account) ? 'Joint account' : ''
   }
-  const accountJoint = (accountId: string) => members.some(member => member.account_id === accountId && member.status === 'ACCEPTED')
-  const poolStats = (account: Account) => {
-    if (!account.credit_limit_group_id) return { limit: Number(account.credit_limit || 0), available: Number(account.credit_limit || 0) - Math.max(0, -Number(account.balance)), utilization: Number(account.credit_limit || 0) > 0 ? Math.max(0, -Number(account.balance)) / Number(account.credit_limit) * 100 : 0, poolName: null as string | null }
-    const pool = creditPools.find(item => item.id === account.credit_limit_group_id)
-    const memberRows = accounts.filter(item => item.credit_limit_group_id === account.credit_limit_group_id)
-    const limit = Number(pool?.credit_limit || account.credit_limit || 0)
-    const used = memberRows.reduce((total, item) => total + Math.max(0, -Number(item.balance)), 0)
-    return { limit, available: sharedCreditAvailable(limit, memberRows.map(item => Number(item.balance))), utilization: limit > 0 ? Math.min(100, used / limit * 100) : 0, poolName: pool?.name || 'Shared credit pool' }
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const filtering = Boolean(normalizedQuery || accountFilter !== 'all')
+  const matchesAccount = (account: Account) => {
+    const matchesType = accountFilter === 'all' || (accountFilter === 'credit' ? ['credit', 'credit_card'].includes(account.type) : account.type === accountFilter)
+    const poolName = creditPools.find(pool => pool.id === account.credit_limit_group_id)?.name
+    return matchesType && (!normalizedQuery || [account.name, account.institution, account.card_network, account.last_four, accountJointLabel(account), poolName].filter(Boolean).join(' ').toLocaleLowerCase().includes(normalizedQuery))
   }
+  const visibleAccounts = accounts.filter(matchesAccount)
+  const visibleIds = new Set(visibleAccounts.map(account => account.id))
+  const visibleLiquid = liquidAccounts.filter(account => visibleIds.has(account.id))
+  const visibleStandaloneCredit = creditAccounts.filter(account => !account.credit_limit_group_id && visibleIds.has(account.id))
+  // Always calculate the pool from all visible-to-owner rows, before applying
+  // display filters. Searching for one member must not inflate shared credit.
+  const poolIds = [...new Set(creditAccounts.flatMap(account => account.credit_limit_group_id ? [account.credit_limit_group_id] : []))]
+  const pools = poolIds.map(id => {
+    const allMembers = creditAccounts.filter(account => account.credit_limit_group_id === id)
+    const pool = creditPools.find(item => item.id === id)
+    const limit = Number(pool?.credit_limit || allMembers[0]?.credit_limit || 0)
+    const used = allMembers.reduce((sum, account) => sum + Math.max(0, -Number(account.balance)), 0)
+    return { id, name: pool?.name || 'Shared credit pool', allMembers, shown: allMembers.filter(account => visibleIds.has(account.id)), limit, used, available: sharedCreditAvailable(limit, allMembers.map(account => Number(account.balance))), utilization: limit > 0 ? used / limit * 100 : 0 }
+  }).filter(pool => pool.shown.length)
+  const clearFilters = () => { setQuery(''); setAccountFilter('all') }
   const openDeduction = (account: Account) => setExpenseDraft({ type: 'expense', amount: '', feeAmount: '0', description: `Bank fee / interest · ${account.name}`, selectedAccount: account.id, targetAccount: '' })
 
-  return (
-    <div className="page-shell w-full max-w-5xl mx-auto animate-in fade-in duration-300 pb-32">
-      
-      <PageHeader title="Accounts" description="Manage your balances and credit limits" icon={<Wallet className="text-indigo-400" />} action={<button
-          onClick={() => setIsAddModalOpen(true)}
-          className="flex w-full items-center justify-center rounded-xl bg-indigo-500 px-4 py-3 font-bold text-white transition-all hover:bg-indigo-400 sm:w-auto sm:py-2"
-        >
-          <Plus className="w-4 h-4 mr-2" /> Add Account
-        </button>} />
-
-      {isLoading ? (
-        <div className="flex justify-center py-20">
-          <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
-        </div>
-      ) : (
-        <div className="space-y-10">
-          {pendingInvites.length > 0 && <section className="surface-panel rounded-2xl border border-[var(--brand-primary)]/30 p-4"><h2 className="mb-3 flex items-center gap-2 font-bold"><Users className="h-4 w-4 text-[var(--brand-primary)]" />Joint account invitations</h2><div className="space-y-2">{pendingInvites.map(invite => <div key={invite.id} className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface)]/60 p-3"><div><p className="text-sm font-semibold">Shared account invitation</p><p className="text-xs text-[var(--muted)]">Account reference · {invite.account_id.slice(0, 8)}</p></div><button type="button" onClick={() => void acceptInvite(invite)} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-3 py-2 text-xs font-bold text-white"><Check className="h-3.5 w-3.5" />Accept</button></div>)}</div></section>}
-          
-          {/* LIQUID ASSETS */}
-          <section>
-            <div className="flex items-center justify-between mb-4 border-b border-white/10 pb-2">
-              <h2 className="text-xl font-bold text-slate-200">Liquid Assets</h2>
-              <span className="text-emerald-400 font-bold tracking-wider">
-                ₹{totalLiquid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-              </span>
-            </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {liquidAccounts.map(acc => (
-                <div id={`account-${acc.id}`} tabIndex={-1} key={acc.id} className={`surface-panel p-5 rounded-2xl transition-colors group ${searchParams.get('focus') === acc.id ? 'ring-2 ring-[var(--brand-primary)] ring-offset-2 ring-offset-[var(--canvas)]' : ''}`}>
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="p-3 rounded-full bg-indigo-500/20">
-                  {acc.type === 'bank' ? <Landmark className="w-5 h-5 text-indigo-400" /> : <Wallet className="w-5 h-5 text-emerald-400" />}
-                    </div>
-                    
-                    <div className="flex items-center space-x-2">
-                      <span className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider bg-black/40 text-slate-400 rounded-md">
-                        {acc.type === 'cash' ? 'Cash in Hand' : acc.type === 'pay_later' ? 'Pay Later' : acc.type.replace('_', ' ')}
-                      </span>
-                      {/* NEW EDIT BUTTON */}
-                      {acc.owner_id === currentOwnerId && <button
-                        onClick={() => setEditingAccount(acc)}
-                        aria-label={`Edit ${acc.name}`}
-                        title={`Edit ${acc.name}`}
-                        className="p-2 text-slate-500 hover:text-white hover:bg-white/10 rounded-md transition-all sm:opacity-0 sm:group-hover:opacity-100"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>}
-                    </div>
-                  </div>
-                  
-                  <h3 className="mb-1 font-medium text-slate-300"><Link to={`/accounts/${acc.id}`} className="hover:text-[var(--brand-primary)]">{acc.name}</Link>{accountJoint(acc.id) && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-[var(--brand-primary)]/12 px-2 py-0.5 text-[9px] font-bold uppercase text-[var(--brand-primary)]"><Users className="h-3 w-3" />Joint</span>}</h3>
-              {(acc.institution || acc.card_network || acc.last_four) && <p className="mb-2 text-xs text-[var(--muted)]">{[acc.institution,acc.card_network,acc.last_four ? `••${acc.last_four}` : null].filter(Boolean).join(' · ')}</p>}
-                  <div className="flex items-center text-2xl font-black">
-                    <IndianRupee className="w-5 h-5 text-white/50 mr-1" />
-                    <span className={Number(acc.balance) < 0 ? 'text-rose-400' : 'text-emerald-400'}>
-                      {Number(acc.balance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                  <button type="button" onClick={() => openDeduction(acc)} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-xs font-semibold text-[var(--muted)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"><ReceiptText className="h-3.5 w-3.5" />Record deduction / fee</button>
-                  {flags.account_health && <AccountHealthControls accountId={acc.id} accountType={acc.type} balance={Number(acc.balance)} setting={healthSettings[acc.id]} onSaved={() => void fetchAccounts()} />}
-                </div>
-              ))}
-              {liquidAccounts.length === 0 && <p className="text-slate-500 text-sm">No liquid accounts found.</p>}
-            </div>
-          </section>
-
-          {/* CREDIT CARDS */}
-          <section>
-            <div className="flex items-center justify-between mb-4 border-b border-white/10 pb-2">
-              <h2 className="text-xl font-bold text-slate-200">Credit & Pay Later</h2>
-              <span className="text-rose-400 font-bold tracking-wider">
-                - ₹{totalDebt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {creditAccounts.map(acc => {
-                const stats = poolStats(acc)
-                const limit = stats.limit || 1
-                const debt = Math.abs(Number(acc.balance))
-                const available = stats.available
-                const utilization = stats.utilization
-                
-                let barColor = 'bg-emerald-500'
-                if (utilization > 50) barColor = 'bg-amber-500'
-                if (utilization > 85) barColor = 'bg-rose-500'
-
-                return (
-                  <div id={`account-${acc.id}`} tabIndex={-1} key={acc.id} className={`surface-panel p-5 rounded-2xl relative overflow-hidden group ${searchParams.get('focus') === acc.id ? 'ring-2 ring-[var(--brand-primary)] ring-offset-2 ring-offset-[var(--canvas)]' : ''}`}>
-                    <CreditCard className="absolute -right-6 -bottom-6 w-32 h-32 text-white/5 -rotate-12 pointer-events-none" />
-                    
-                    <div className="relative z-10">
-                      <div className="flex items-center justify-between mb-6">
-                        <div className="flex items-center space-x-3">
-                          <div className="p-2 rounded-lg bg-rose-500/20 border border-rose-500/20">
-                            <CreditCard className="w-5 h-5 text-rose-400" />
-                          </div>
-                          <div><h3 className="font-bold text-slate-200 text-lg"><Link to={`/accounts/${acc.id}`} className="hover:text-[var(--brand-primary)]">{acc.name}</Link></h3>{accountJoint(acc.id) && <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-[var(--brand-primary)]"><Users className="h-3 w-3" />Joint</span>}</div>
-                        </div>
-                        {/* NEW EDIT BUTTON */}
-                        {acc.owner_id === currentOwnerId && <button
-                          onClick={() => setEditingAccount(acc)}
-                          aria-label={`Edit ${acc.name}`}
-                          title={`Edit ${acc.name}`}
-                          className="p-2 text-slate-500 hover:text-white hover:bg-white/10 rounded-lg transition-all sm:opacity-0 sm:group-hover:opacity-100 z-20"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-4 mb-4">
-                        <div>
-                          <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">Outstanding</p>
-                          <p className="text-xl font-black text-rose-400">
-                            ₹{debt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-xs text-slate-400 uppercase tracking-wider mb-1">Available</p>
-                          <p className={`text-xl font-black ${available < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                            ₹{available.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </p>
-                        </div>
-                      </div>
-                      {stats.poolName && <p className="mt-2 text-[10px] font-semibold text-[var(--brand-primary)]">Shared Limit · {stats.poolName}</p>}
-                      <p className="mt-1 text-[10px] text-slate-400">Individual card spend: ₹{debt.toLocaleString('en-IN',{minimumFractionDigits:2})}</p>
-                      <button type="button" onClick={() => openDeduction(acc)} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-slate-400 hover:text-[var(--brand-primary)]"><ReceiptText className="h-3.5 w-3.5" />Record fee / interest</button>
-
-                      <div className="space-y-1.5 mt-4">
-                        <div className="flex justify-between text-xs text-slate-400 font-medium">
-                          <span>Limit: ₹{limit.toLocaleString('en-IN')}</span>
-                          <span>{utilization.toFixed(1)}% Utilized</span>
-                        </div>
-                        <div className="h-2 w-full bg-black/40 rounded-full overflow-hidden">
-                          <div className={`h-full ${barColor} transition-all duration-1000 ease-out`} style={{ width: `${utilization}%` }} />
-                        </div>
-                      </div>
-                      {flags.account_health && <AccountHealthControls accountId={acc.id} accountType={acc.type} balance={Number(acc.balance)} setting={healthSettings[acc.id]} onSaved={() => void fetchAccounts()} />}
-                    </div>
-                  </div>
-                )
-              })}
-              {creditAccounts.length === 0 && <p className="text-slate-500 text-sm">No credit or Pay Later accounts logged.</p>}
-            </div>
-          </section>
-
-        </div>
-      )}
-
-      {/* Modals */}
-      <AddAccountModal 
-        isOpen={isAddModalOpen} 
-        onClose={() => setIsAddModalOpen(false)} 
-        onSuccess={fetchAccounts} 
-      />
-      
-      <EditAccountModal
-        isOpen={!!editingAccount}
-        onClose={() => setEditingAccount(null)}
-        onSuccess={() => { setEditingAccount(null); fetchAccounts(); }}
-        account={editingAccount}
-      />
-      <TransactionModal isOpen={!!expenseDraft} onClose={() => { setExpenseDraft(null); void fetchAccounts() }} initialDraft={expenseDraft} />
+  const utilizationBar = (limit: number, utilization: number, available: number, shared = false) => <div className="accounts-utilization">
+    <div className="accounts-utilization-labels"><span>{shared ? 'Pool utilization' : <>Limit <AnimatedNumber value={limit} format={formatINR} /></>}</span><span><AnimatedNumber value={utilization} format={value => `${value.toFixed(1)}%`} /> used</span></div>
+    <div className="accounts-utilization-track" role="progressbar" aria-label="Credit limit used" aria-valuenow={Math.round(Math.min(100, Math.max(0, utilization)))} aria-valuemin={0} aria-valuemax={100} aria-valuetext={`${utilization.toFixed(1)}% used${available < 0 ? ', over limit' : ''}`}>
+      <div className={available < 0 || utilization > 85 ? 'is-danger' : utilization > 50 ? 'is-warning' : ''} style={{ width: `${Math.min(100, Math.max(0, utilization))}%` }} />
     </div>
-  )
+  </div>
+
+  const renderCard = (account: Account, kind: 'liquid' | 'credit' | 'linked' | 'loan') => {
+    const credit = kind !== 'liquid'
+    const outstanding = Math.max(0, -Number(account.balance))
+    const available = Number(account.credit_limit || 0) - Math.max(0, -Number(account.balance))
+    const utilization = account.credit_limit > 0 ? Math.max(0, -Number(account.balance)) / account.credit_limit * 100 : 0
+    const metadata = [account.institution, account.card_network, account.last_four ? `••${account.last_four}` : null].filter(Boolean).join(' · ')
+    const typeLabel = account.type === 'cash' ? 'Cash in Hand' : account.type === 'pay_later' ? 'Pay Later' : ['credit', 'credit_card'].includes(account.type) ? 'Credit card' : account.type.replace(/_/g, ' ')
+    const feeAction = <button type="button" onClick={() => openDeduction(account)} className="accounts-card-action" aria-label={credit ? 'Record fee / interest' : 'Record deduction / fee'}><ReceiptText aria-hidden="true" />{credit ? 'Fee / interest' : 'Deduction / fee'}</button>
+    return <article key={account.id} id={`account-${account.id}`} tabIndex={-1} aria-labelledby={`account-title-${account.id}`} className={`surface-panel accounts-card accounts-card--${kind}${focusId === account.id ? ' is-focused' : ''}`}>
+      <div className="accounts-card-top"><span className={`accounts-card-icon${!credit && account.type !== 'bank' ? ' is-cash' : ''}`}>{credit ? <CreditCard aria-hidden="true" /> : account.type === 'bank' ? <Landmark aria-hidden="true" /> : <Wallet aria-hidden="true" />}</span><span className="accounts-type-badge">{typeLabel}</span>{account.owner_id === currentOwnerId && <button type="button" onClick={() => setEditingAccount(account)} className="accounts-edit" aria-label={`Edit ${account.name}`} title={`Edit ${account.name}`}><Pencil aria-hidden="true" /></button>}</div>
+      <div className="accounts-card-identity"><h3 id={`account-title-${account.id}`}><Link to={`/accounts/${account.id}`} title={account.name}>{account.name}</Link></h3>{metadata && <p className="accounts-card-metadata" title={metadata}>{metadata}</p>}</div>
+      <div className="accounts-joint-slot">{(accountJoint(account) || accountInvitePending(account)) && <span className={`accounts-joint-badge${accountInvitePending(account) ? ' is-pending' : ''}`} title={accountJointLabel(account)}><Users aria-hidden="true" />{accountJointLabel(account)}</span>}</div>
+      <div className={`accounts-card-values${kind !== 'credit' ? ' accounts-card-values--single' : ''}`}>
+        <div><span className="accounts-value-label">{kind === 'linked' ? 'This card outstanding' : credit ? 'Outstanding' : 'Balance'}</span><strong className={`accounts-money ${credit || Number(account.balance) < 0 ? 'is-negative' : 'is-positive'}`}><AnimatedNumber value={credit ? outstanding : Number(account.balance)} format={formatINR} /></strong></div>
+        {kind === 'credit' && <div><span className="accounts-value-label">Available credit</span><strong className={`accounts-money ${available < 0 ? 'is-negative' : 'is-positive'}`}><AnimatedNumber value={available} format={formatINR} /></strong></div>}
+      </div>
+      {kind === 'credit' && <><div className="accounts-warning-slot">{available < 0 && <span className="accounts-warning-badge">Over limit</span>}</div>{utilizationBar(Number(account.credit_limit || 0), utilization, available)}</>}
+      <div className="accounts-card-footer">{flags.account_health ? <AccountHealthControls accountId={account.id} accountType={account.type} balance={Number(account.balance)} setting={healthSettings[account.id]} onSaved={() => void fetchAccounts()} leadingAction={feeAction} /> : <div className="accounts-card-actions">{feeAction}</div>}</div>
+    </article>
+  }
+
+  return <div className="page-shell accounts-page w-full max-w-5xl mx-auto pb-32">
+    <PageHeader actionInToolbar title="Accounts" description="Manage your balances and credit limits" icon={<Wallet className="text-[var(--brand-primary)]" />} action={<button type="button" onClick={() => setIsAddModalOpen(true)} className="flex w-full items-center justify-center rounded-xl bg-indigo-500 px-4 py-3 font-bold text-white transition-all hover:bg-indigo-400 sm:w-auto sm:py-2"><Plus className="w-4 h-4 mr-2" />Add Account</button>} />
+    <div className="accounts-toolbar" role="search" aria-label="Find accounts"><div className="accounts-search"><Search aria-hidden="true" /><input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label="Search accounts" placeholder="Search accounts" />{query && <button type="button" onClick={() => setQuery('')} aria-label="Clear account search"><X aria-hidden="true" /></button>}</div><div className="accounts-filter"><AppSelect aria-label="Account type filter" value={accountFilter} onChange={event => setAccountFilter(event.target.value as AccountFilter)}><option value="all">All types</option><option value="bank">Bank</option><option value="cash">Cash</option><option value="wallet">Wallet</option><option value="credit">Credit cards</option><option value="pay_later">Pay Later</option><option value="loan">Loans</option></AppSelect><ChevronDown aria-hidden="true" /></div></div>
+    {!isLoading && <div className="accounts-results"><span role="status" aria-live="polite">{filtering ? `${visibleAccounts.length} of ${accounts.length} accounts` : `${accounts.length} accounts`}</span>{filtering && <><span className="accounts-total-note">Section totals include all accounts</span><button type="button" onClick={clearFilters}>Clear filters</button></>}</div>}
+    {isLoading ? <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 text-[var(--brand-primary)] animate-spin" /></div> : <div className="accounts-sections">
+      <JointAccountInvitations />
+      {filtering && !visibleAccounts.length && <div className="accounts-empty"><Search aria-hidden="true" /><h2>No matching accounts</h2><p>Try an account name, bank, last four digits, or another type.</p><button type="button" onClick={clearFilters}>Clear filters</button></div>}
+      {(!filtering || visibleLiquid.length > 0) && <section aria-labelledby="accounts-liquid-title"><header className="accounts-section-heading"><div><h2 id="accounts-liquid-title">Bank, cash &amp; wallets</h2><p>Account balances only. Savings vaults are listed separately below.</p></div><strong className="accounts-section-total is-positive" title="Total across all liquid accounts, including accounts hidden by filters"><AnimatedNumber value={totalLiquid} format={formatINR} /></strong></header><div className="accounts-card-grid accounts-card-grid--liquid">{visibleLiquid.map(account => renderCard(account, 'liquid'))}{!liquidAccounts.length && <p className="accounts-empty-copy">No liquid accounts found.</p>}</div></section>}
+      {!filtering && <VaultBalanceVisibilityProvider ownerId={currentOwnerId}><section aria-labelledby="accounts-vaults-title"><header className="accounts-section-heading accounts-section-heading--vaults"><div><h2 id="accounts-vaults-title">Savings Vaults</h2><p>Balances stay masked until verified or revealed.</p></div><div className="vault-heading-actions"><VaultBalanceStatus /><Link to="/vaults" className="accounts-manage-vaults">Manage vaults</Link></div></header>{vaults.length ? <div className="accounts-vault-grid">{vaults.map(vault => <article key={vault.id} className="vault-summary-card surface-panel rounded-2xl border border-[var(--line)] p-4"><div className="flex items-center justify-between gap-2"><h3 className="min-w-0 truncate font-semibold text-[var(--ink)]"><Link className="vault-card-link" to={`/vaults/${vault.id}`} aria-label={`Open ${vault.name}`}>{vault.name}</Link></h3><span className="rounded-full bg-emerald-500/10 px-2 py-1 text-[9px] font-bold uppercase text-emerald-600">{vault.exclude_from_liquidity ? 'Reserved' : 'Spendable'}</span></div><div className="mt-3 flex items-center justify-between gap-2 text-sm"><span className="text-xs text-[var(--muted)]">Saved</span><MaskedVaultBalance amount={vault.current_balance} ownerId={vault.user_id} className="font-bold text-[var(--ink)]" /></div>{vault.target_amount > 0 && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--line)]"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(100, vault.current_balance / vault.target_amount * 100)}%` }} /></div>}</article>)}</div> : <p className="accounts-empty-copy">No savings vaults yet. Create one to earmark money for a goal.</p>}</section></VaultBalanceVisibilityProvider>}
+      {(!filtering || visibleStandaloneCredit.length > 0 || pools.length > 0) && <section aria-labelledby="accounts-credit-title"><header className="accounts-section-heading"><div><h2 id="accounts-credit-title">Credit & Pay Later</h2><p>Individual balances and shared credit pools.</p></div><strong className="accounts-section-total is-negative" title="Total across all credit and Pay Later accounts, including accounts hidden by filters"><AnimatedNumber value={-totalDebt} format={formatINR} /></strong></header>
+        {!!visibleStandaloneCredit.length && <div className="accounts-card-grid accounts-card-grid--credit">{visibleStandaloneCredit.map(account => renderCard(account, 'credit'))}</div>}
+        <div className="accounts-pools">{pools.map(pool => <article key={pool.id} className="surface-panel accounts-credit-pool" aria-labelledby={`pool-title-${pool.id}`} data-credit-pool={pool.id}><header className="accounts-pool-header"><span className="accounts-card-icon"><Layers aria-hidden="true" /></span><div><span className="accounts-value-label">Shared credit pool</span><h3 id={`pool-title-${pool.id}`}>{pool.name}</h3></div><span className="accounts-type-badge">{pool.allMembers.length} {pool.allMembers.length === 1 ? 'card' : 'cards'}</span></header>
+          <dl className="accounts-pool-metrics"><div><dt>Combined limit</dt><dd><AnimatedNumber value={pool.limit} format={formatINR} /></dd></div><div><dt>Pool outstanding</dt><dd className="is-negative"><AnimatedNumber value={pool.used} format={formatINR} /></dd></div><div className="accounts-shared-available"><dt>Shared available {pool.available < 0 && <span className="accounts-warning-badge">Over limit</span>}</dt><dd className={pool.available < 0 ? 'is-negative' : 'is-positive'}><AnimatedNumber value={pool.available} format={formatINR} /></dd></div></dl>
+          {utilizationBar(pool.limit, pool.utilization, pool.available, true)}
+          <div className="accounts-pool-members-heading"><h4>Linked cards</h4>{pool.shown.length !== pool.allMembers.length && <p>{pool.shown.length} of {pool.allMembers.length} shown · pool totals include all linked cards</p>}</div><div className="accounts-card-grid accounts-card-grid--linked">{pool.shown.map(account => renderCard(account, 'linked'))}</div>
+        </article>)}</div>
+        {!creditAccounts.length && <p className="accounts-empty-copy">No credit or Pay Later accounts logged.</p>}
+      </section>}
+      {(!filtering || loanAccounts.some(matchesAccount)) && <section aria-labelledby="accounts-loans-title"><header className="accounts-section-heading"><div><h2 id="accounts-loans-title">Loans</h2><p>Outstanding borrowing from banks and other lenders.</p></div><strong className="accounts-section-total is-negative"><AnimatedNumber value={-loanAccounts.reduce((sum, account) => sum + Math.max(0, -Number(account.balance)), 0)} format={formatINR} /></strong></header><div className="accounts-card-grid accounts-card-grid--credit">{loanAccounts.filter(matchesAccount).map(account => renderCard(account, 'loan'))}</div>{!loanAccounts.length && <p className="accounts-empty-copy">No loan accounts yet.</p>}</section>}
+    </div>}
+    <AddAccountModal isOpen={isAddModalOpen} onClose={() => setIsAddModalOpen(false)} onSuccess={fetchAccounts} />
+    <EditAccountModal isOpen={!!editingAccount} onClose={() => setEditingAccount(null)} onSuccess={() => { setEditingAccount(null); void fetchAccounts() }} account={editingAccount} />
+    <TransactionModal isOpen={!!expenseDraft} onClose={() => { setExpenseDraft(null); void fetchAccounts() }} initialDraft={expenseDraft} />
+  </div>
 }
+

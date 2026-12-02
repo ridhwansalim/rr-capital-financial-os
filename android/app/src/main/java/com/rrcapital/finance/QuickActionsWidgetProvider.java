@@ -10,7 +10,7 @@ import android.net.Uri;
 import android.util.Log;
 import android.widget.RemoteViews;
 
-/** 4x2 Cash Flow & Quick Add widget. */
+/** 4x2 financial summary and quick actions widget. */
 public final class QuickActionsWidgetProvider extends AppWidgetProvider {
     private static final String TAG = "RRQuickActionsWidget";
 
@@ -43,31 +43,23 @@ public final class QuickActionsWidgetProvider extends AppWidgetProvider {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_expanded);
         android.content.SharedPreferences summary = context.getSharedPreferences(DashboardWidgetPlugin.PREFS, Context.MODE_PRIVATE);
         boolean signedIn = false;
+        boolean privacyProtected = false;
         String netWorth = "Not available";
-        String netFlow = "Not available";
-        String dueName = "No upcoming due";
-        String dueDate = "";
-        String dueAmount = "";
+        String availableBalance = "Not available";
         try {
             signedIn = summary.getBoolean("signed_in", false);
+            privacyProtected = summary.getBoolean("privacy_protected", false);
             netWorth = summary.getString("net_worth", "Not available");
-            netFlow = summary.getString("net_flow_30_day", "Not available");
-            dueName = summary.getString("next_due_name", "No upcoming due");
-            dueDate = summary.getString("next_due_date", "");
-            dueAmount = summary.getString("next_due_amount", "");
+            availableBalance = summary.getString("available_balance", "Not available");
         } catch (RuntimeException error) {
             Log.w(TAG, "Widget summary is unavailable; showing safe defaults", error);
         }
         views.setImageViewResource(R.id.widget_logo, R.mipmap.ic_launcher);
-        views.setTextViewText(R.id.widget_net_worth, signedIn ? safeText(netWorth, "Not available", 48) : "Sign in to view");
-        views.setTextViewText(R.id.widget_net_flow, signedIn ? safeText(netFlow, "Not available", 48) : "Not available");
-        views.setTextViewText(R.id.widget_next_due_name,
-            signedIn ? safeText(dueName, "No upcoming due", 64) : "Sign in to view commitments");
-        String dueDetail = dueDate.isEmpty() ? dueAmount : dueAmount.isEmpty() ? dueDate : dueDate + "  |  " + dueAmount;
-        views.setTextViewText(R.id.widget_next_due_detail, signedIn ? safeText(dueDetail, "", 72) : "");
+        views.setTextViewText(R.id.widget_net_worth, !signedIn ? "Sign in to view" : privacyProtected ? "Open app to view" : safeText(netWorth, "Not available", 48));
+        views.setTextViewText(R.id.widget_available_balance, !signedIn ? "Sign in to view" : privacyProtected ? "Open app to view" : safeText(availableBalance, "Not available", 48));
         views.setOnClickPendingIntent(R.id.widget_expanded_root, pendingIntent(context, widgetId, "dashboard", "dashboard"));
         views.setOnClickPendingIntent(R.id.widget_expense, pendingIntent(context, widgetId, "expense", "add-transaction"));
-        views.setOnClickPendingIntent(R.id.widget_split, pendingIntent(context, widgetId, "split", "split-bill"));
+        views.setOnClickPendingIntent(R.id.widget_spotlight, pendingIntent(context, widgetId, "spotlight", "spotlight"));
         return views;
     }
 

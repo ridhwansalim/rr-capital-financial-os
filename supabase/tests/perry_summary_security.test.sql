@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(27);
+SELECT plan(28);
 
 CREATE FUNCTION pg_temp.retry_with_changed_tag_is_rejected() RETURNS boolean
 LANGUAGE plpgsql AS $$ BEGIN
@@ -37,7 +37,12 @@ INSERT INTO private.perry_owner_config(singleton, owner_id)
 VALUES (true, '00000000-0000-4000-a000-000000000081');
 INSERT INTO public.accounts(id, owner_id, name, type, opening_balance, opening_date) VALUES
   ('10000000-0000-4000-a000-000000000081', '00000000-0000-4000-a000-000000000081', 'Synthetic bank', 'bank', 250, current_date),
-  ('10000000-0000-4000-a000-000000000082', '00000000-0000-4000-a000-000000000082', 'Other bank secret', 'bank', 0, current_date);
+  ('10000000-0000-4000-a000-000000000082', '00000000-0000-4000-a000-000000000082', 'Other bank secret', 'bank', 0, current_date),
+  ('10000000-0000-4000-a000-000000000083', '00000000-0000-4000-a000-000000000081', 'Pending shared account', 'bank', 500, current_date),
+  ('10000000-0000-4000-a000-000000000084', '00000000-0000-4000-a000-000000000081', 'Accepted shared account', 'bank', 700, current_date);
+INSERT INTO public.account_members(account_id, profile_id, invited_by, status) VALUES
+  ('10000000-0000-4000-a000-000000000083', '00000000-0000-4000-a000-000000000082', '00000000-0000-4000-a000-000000000081', 'PENDING'),
+  ('10000000-0000-4000-a000-000000000084', '00000000-0000-4000-a000-000000000082', '00000000-0000-4000-a000-000000000081', 'ACCEPTED');
 INSERT INTO public.transaction_categories(id, owner_id, name, color) VALUES
   ('40000000-0000-4000-a000-000000000081', '00000000-0000-4000-a000-000000000081', 'Food', '#64748b');
 INSERT INTO public.contacts(id, owner_id, name) VALUES
@@ -76,7 +81,13 @@ INSERT INTO public.transactions(id, owner_id, initiator_profile_id, to_account_i
    45, 'bank emi workflow secret', 'COMPLETED', now()),
   ('20000000-0000-4000-a000-000000000091', '00000000-0000-4000-a000-000000000081',
    '00000000-0000-4000-a000-000000000081', '10000000-0000-4000-a000-000000000081',
-   55, 'settlement workflow secret', 'COMPLETED', now());
+   55, 'settlement workflow secret', 'COMPLETED', now()),
+  ('20000000-0000-4000-a000-000000000092', '00000000-0000-4000-a000-000000000081',
+   '00000000-0000-4000-a000-000000000081', '10000000-0000-4000-a000-000000000083',
+   120, 'pending joint account secret', 'COMPLETED', now()),
+  ('20000000-0000-4000-a000-000000000093', '00000000-0000-4000-a000-000000000081',
+   '00000000-0000-4000-a000-000000000081', '10000000-0000-4000-a000-000000000084',
+   230, 'accepted joint account secret', 'COMPLETED', now());
 UPDATE public.transactions SET from_account_id = to_account_id, to_account_id = NULL
  WHERE id = '20000000-0000-4000-a000-000000000087';
 UPDATE public.transactions SET tagged_profile_id = '00000000-0000-4000-a000-000000000082'
@@ -132,9 +143,11 @@ SELECT is(public.personal_summary()->'ledger'->>'completed_personal_expense_tota
 SELECT is(public.personal_summary()->'accounts'->0->>'personal_balance', '310',
           'personal balance includes the dated opening amount plus only approved personal ledger movements');
 SELECT is(jsonb_array_length(public.personal_summary()->'accounts'), 1,
-          'only the authenticated owner account is returned');
-SELECT is((SELECT count(*)::integer FROM public.account_balances), 1,
-          'security-invoker balance view exposes only the authenticated owners account');
+          'only the authenticated owner’s unshared account is returned');
+SELECT is((public.personal_summary()->'accounts'->0->>'name'), 'Synthetic bank',
+          'pending and accepted joint account names and opening balances are excluded');
+SELECT is((SELECT count(*)::integer FROM public.account_balances), 3,
+          'security-invoker balance view exposes the authenticated owners accounts, not the other user’s account');
 SELECT ok(position('OTHER USER SECRET' in public.personal_summary()::text) = 0
       AND position('shared-counterparty secret' in public.personal_summary()::text) = 0
       AND position('corrected secret' in public.personal_summary()::text) = 0
@@ -147,8 +160,10 @@ SELECT ok(position('OTHER USER SECRET' in public.personal_summary()::text) = 0
       AND position('bank emi workflow secret' in public.personal_summary()::text) = 0
       AND position('settlement workflow secret' in public.personal_summary()::text) = 0
       AND position('synthetic own income' in public.personal_summary()::text) = 0
-      AND position('categorized personal expense' in public.personal_summary()::text) = 0,
-      'other-user, shared, corrected, obligation, ambiguous, EMI, and settlement data are excluded');
+      AND position('categorized personal expense' in public.personal_summary()::text) = 0
+      AND position('pending joint account secret' in public.personal_summary()::text) = 0
+      AND position('accepted joint account secret' in public.personal_summary()::text) = 0,
+      'other-user, shared, corrected, obligation, ambiguous, EMI, settlement, and joint-account data are excluded');
 SELECT ok((SELECT count(*) FROM jsonb_object_keys(public.personal_summary())) = 3
       AND (SELECT count(*) FROM jsonb_object_keys(public.personal_summary()->'ledger')) = 6
       AND (SELECT count(*) FROM jsonb_object_keys(public.personal_summary()->'accounts'->0)) = 3,

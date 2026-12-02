@@ -20,6 +20,16 @@ import org.json.JSONArray;
     @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS })
 })
 public final class MessagingIntakePlugin extends Plugin {
+    @PluginMethod public void setActiveOwner(PluginCall call) {
+        String ownerId = call.getString("ownerId", "");
+        if (ownerId == null) ownerId = "";
+        if (!ownerId.isEmpty()) {
+            try { ownerId = java.util.UUID.fromString(ownerId).toString(); }
+            catch (IllegalArgumentException invalid) { call.reject("Invalid account identifier."); return; }
+        }
+        ParsedCandidateStore.setOwner(getContext(), ownerId);
+        call.resolve();
+    }
     @PluginMethod public void requestSmsPermissions(PluginCall call) { requestPermissionForAlias("sms", call, "smsPermissionsResult"); }
     @PermissionCallback private void smsPermissionsResult(PluginCall call) {
         JSObject result = new JSObject(); result.put("granted", getPermissionState("sms") == PermissionState.GRANTED); call.resolve(result);
@@ -69,11 +79,17 @@ public final class MessagingIntakePlugin extends Plugin {
         call.resolve();
     }
     @PluginMethod public void getCandidates(PluginCall call) {
-        JSONArray records = ParsedCandidateStore.list(getContext());
-        NotificationHelper.updateOngoing(getContext(), records.length());
-        JSObject result = new JSObject(); result.put("candidates", records); call.resolve(result);
+        synchronized (ParsedCandidateStore.class) {
+            if (!ParsedCandidateStore.owner(getContext()).equals(call.getString("ownerId", ""))) { call.reject("Account changed."); return; }
+            JSONArray records = ParsedCandidateStore.list(getContext());
+            NotificationHelper.updateOngoing(getContext(), records.length());
+            JSObject result = new JSObject(); result.put("candidates", records); call.resolve(result);
+        }
     }
     @PluginMethod public void dismissCandidate(PluginCall call) {
-        String id = call.getString("id", ""); if (!TextUtils.isEmpty(id)) ParsedCandidateStore.dismiss(getContext(), id); call.resolve();
+        synchronized (ParsedCandidateStore.class) {
+            if (!ParsedCandidateStore.owner(getContext()).equals(call.getString("ownerId", ""))) { call.reject("Account changed."); return; }
+            String id = call.getString("id", ""); if (!TextUtils.isEmpty(id)) ParsedCandidateStore.dismiss(getContext(), id); call.resolve();
+        }
     }
 }

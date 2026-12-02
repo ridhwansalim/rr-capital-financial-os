@@ -41,7 +41,7 @@
         </activity>
 
         <activity-alias
-            android:name=".DefaultIcon"
+            android:name=".MainActivityDefault"
             android:targetActivity=".MainActivity"
             android:label="@string/app_name"
             android:icon="@mipmap/ic_launcher"
@@ -54,7 +54,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".InvertedDarkIcon"
+            android:name=".MainActivityDark"
             android:targetActivity=".MainActivity"
             android:label="@string/app_name"
             android:icon="@mipmap/ic_launcher_dark"
@@ -67,7 +67,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LightBrandIcon"
+            android:name=".MainActivityCream"
             android:targetActivity=".MainActivity"
             android:label="@string/app_name"
             android:icon="@mipmap/ic_launcher_light"
@@ -80,7 +80,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MonochromeIcon"
+            android:name=".MainActivityMonochrome"
             android:targetActivity=".MainActivity"
             android:label="@string/app_name"
             android:icon="@mipmap/ic_launcher_monochrome"
@@ -138,15 +138,6 @@
                 android:resource="@xml/widget_quick_glance_info" />
         </receiver>
 
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths"></meta-data>
-        </provider>
     </application>
 
     <!-- Permissions -->

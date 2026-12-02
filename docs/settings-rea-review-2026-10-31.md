@@ -1,0 +1,25 @@
+# Settings UI review brief
+
+User requested a major Settings redesign with REA after month-end release; release/reset are now complete. Advisory review only. No source edits, backend writes or deployments for this review. Return a concrete desktop/mobile proposal for user approval.
+
+Current source: src/screens/Settings.tsx. Shared shell: Layout and PageHeader, desktop sidebar and mobile bottom dock/drawer. Preserve theme tokens in src/index.css, liquid glass navigation, universal AppSelect/DropdownPanel and DateInput, FinancialModal containment, selective changed-content motion and reduced-motion behavior.
+
+Current Settings is a long page. The top large Workspace & modules launcher duplicates navigation and pushes real settings down. Next is navigation customization entry/modal (3 mobile slots, 10 desktop shortcuts). Updates panels precede the optional features section. Further down: Profile & Identity, Appearance, AI & Integrations, Security Preferences. Inline hardcoded slate/white/emerald colors risk inconsistent theme contrast. Search uses separate keyword checks and some sections remain visible regardless of query. Floating Save/Discard applies profile drafts, whereas several controls save immediately or are device local; this distinction must remain truthful and visually clear.
+
+Feature inventory to preserve: profile name/username; theme/accent; native icon controls; workspace shortcut selection/reorder; Android APK and web OTA versions/check/download/install; release notes; optional budgets, account health, calculators, shopping lists, wellness and guided tips; AI model/persona and owner-private Gemini key; verified Telegram linking; Android capture controls/permissions and Notifications review link; app PIN setup/remove, autolock duration, biometric/passkey registration/naming/rename/remove with PIN fallback and duplicate guards; sign-out and all existing safeguards. Confirm inventory from actual source rather than assuming all settings share save behavior.
+
+Design direction for consideration: compact settings index on desktop with one active category, mobile single-column list-to-category flow, six categories (Profile, Appearance & Navigation, Security, Features, Integrations, Updates); search reveals settings across categories and opens correct controls. Keep direct links section=security/appearance/updates, field drafts across category switches, clear save behavior and keyboard/focus accessibility. Do not add redundant nested navbars or broad animations. Need exact hierarchy, responsive layout, risks and staged implementation suggestion. No mock financial data or modifications of real login settings.
+
+Live release https://financial-os-orcin-ten.vercel.app build20261043. Local Vite http://localhost:5173. Redmi disconnected. Both specified login profiles reset fresh; do not change them. Preserve current UI checkpoint before any later approved redesign. User approves proposal before implementation.
+
+
+## REA review received (read-only, pending user approval)
+Existing named REA task 01a16892-fa37-7841-9ac8-d69f46201265 reviewed the current source and returned advice. Six categories: Profile; Appearance & Navigation; Security; Features; Integrations & Capture; Updates. Desktop: 200-220px quiet category list plus minmax(0,1fr) active panel at sufficient available content width. Mobile/tablet: category index -> single detail with Back; preserve bottom dock, keyboard and safe areas. Remove duplicated module launcher from main Settings; keep all actual pages in existing All pages navigation. Preserve current theme and all handlers.
+
+REA confirmed draftProfile fields need Save while PIN, autolock, navigation, optional features, icon, Gemini/Telegram and capture actions have separate immediate/device scopes. Preserve actual behaviors; clearly identify scope/save state. Switching categories must retain drafts and not trigger the actual-page-leave guard. Search uses one safe descriptor index (no secrets) with breadcrumbs and focus of selected control; preserve section/tab aliases, capture hash and review redirect.
+
+Confirmed wrong deep-link IDs: settings-appearance currently attached to Profile; settings-security attached to Appearance. Security section lacks intended target. Also hardcoded BUILD20261014 badge is stale relative to authoritative build20261043. Fix only within approved implementation, using actual update metadata.
+
+Native permissions only from explicit gestures; preserve resume state, verified native rollback, PIN fallback, owner/RP/duplicate/cancel passkey checks. Do not imply Discard can revoke OS-created credentials or undo immediate actions. Distinguish integrations unavailable/error from not configured. Use theme tokens for readable surfaces and selective motion only where content changes. Web/native tests and physical Redmi review needed; currently disconnected.
+
+Baseline source snapshot: design-backups/before_settings_redesign_20261031/manifest.json. No UI/code/deployment changes made in this review. Vite restarted and HTTP200 at5173. Await user's layout approval before implementation.

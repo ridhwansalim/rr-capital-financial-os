@@ -34,40 +34,28 @@ DECLARE
 BEGIN
   PERFORM public.post_ledger_transaction(gen_random_uuid(),bank_a,NULL,60,0,
     'Cash expense',now());
-  BEGIN
-    PERFORM public.post_ledger_transaction(gen_random_uuid(),bank_a,bank_b,39,2,
-      'Overdraft transfer',now());
-    RAISE EXCEPTION 'Fee allowed an overdraft';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
-  END;
-  PERFORM public.post_ledger_transaction(gen_random_uuid(),bank_a,bank_b,39,1,
-    'Transfer',now());
-  BEGIN
-    PERFORM public.post_ledger_transaction(gen_random_uuid(),bank_a,NULL,1,0,
-      'Empty bank',now());
-    RAISE EXCEPTION 'Empty bank account was overdrawn';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
-  END;
+  PERFORM public.post_ledger_transaction(gen_random_uuid(),bank_a,bank_b,39,2,
+    'Overdraft transfer',now());
+  IF (SELECT balance FROM public.account_balances WHERE id=bank_a) <> -1 THEN
+    RAISE EXCEPTION 'Liquid overdraft balance was not recorded';
+  END IF;
+  PERFORM public.post_ledger_transaction(gen_random_uuid(),bank_a,NULL,1,0,
+    'Further overdraft',now());
   PERFORM public.post_ledger_transaction(gen_random_uuid(),credit,NULL,100,0,
     'Credit card spend',now());
-  -- A backdated debit must not pass merely because later income leaves a
-  -- positive final balance if the account went negative at that point in time.
+  -- Overdrafts are valid even when entered retroactively into the ledger.
   PERFORM public.post_ledger_transaction(gen_random_uuid(),
     '10000000-0000-4000-a000-000000000044',NULL,90,0,'Historical expense',
     '2024-01-02 11:00:00+05:30');
   PERFORM public.post_ledger_transaction(gen_random_uuid(),NULL,
     '10000000-0000-4000-a000-000000000044',100,0,'Later income',
     '2024-01-03 12:00:00+05:30');
-  BEGIN
-    PERFORM public.post_ledger_transaction(gen_random_uuid(),
-      '10000000-0000-4000-a000-000000000044',NULL,20,0,'Invalid backdated expense',
-      '2024-01-02 12:00:00+05:30');
-    RAISE EXCEPTION 'Backdated debit was accepted despite a negative historical balance';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
-  END;
+  PERFORM public.post_ledger_transaction(gen_random_uuid(),
+    '10000000-0000-4000-a000-000000000044',NULL,20,0,'Overdrafting backdated expense',
+    '2024-01-02 12:00:00+05:30');
   IF (SELECT balance FROM public.account_balances
-       WHERE id='10000000-0000-4000-a000-000000000044') <> 110 THEN
-    RAISE EXCEPTION 'Rejected historical debit changed the account balance';
+       WHERE id='10000000-0000-4000-a000-000000000044') <> 90 THEN
+    RAISE EXCEPTION 'Accepted historical overdraft has an incorrect balance';
   END IF;
 
   -- A historical debit that remains funded through every later dated event is
@@ -106,7 +94,7 @@ BEGIN
     RAISE EXCEPTION 'Direct pending debit update succeeded';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-  IF (SELECT balance FROM public.account_balances WHERE id=bank_a) <> 0 OR
+  IF (SELECT balance FROM public.account_balances WHERE id=bank_a) <> -2 OR
      (SELECT balance FROM public.account_balances WHERE id=bank_b) <> 39 OR
      (SELECT balance FROM public.account_balances WHERE id=credit) <> -100 THEN
     RAISE EXCEPTION 'Unexpected balances after accepted and rejected writes';
@@ -130,11 +118,11 @@ BEGIN
   END IF;
 END $$;
 SET CONSTRAINTS validate_dated_transaction_balance_at_commit IMMEDIATE;
-SELECT pass('dated liquid balances reject historical overdrafts while permitting chronologically funded backdating');
+SELECT pass('liquid overdrafts are permitted for current and backdated completed entries');
 SELECT pass('voids that would overdraw later history are rejected atomically');
 SELECT pass('accounts with ledger entries cannot be deleted or lose historical endpoints');
 RESET ROLE;
 ROLLBACK;
-SELECT 'PASS: posting RPC blocks overdrafts, allows credit, and the client cannot complete legacy pending rows directly' AS result;
-SELECT pass('liquid-balance SQL assertions completed without exception');
+SELECT 'PASS: posting RPC permits liquid overdrafts, enforces dated access, preserves credit-line settings, and the client cannot complete legacy pending rows directly' AS result;
+SELECT pass('liquid overdraft SQL assertions completed without exception');
 SELECT * FROM finish();

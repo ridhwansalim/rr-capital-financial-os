@@ -3,6 +3,7 @@ import { Settings as SettingsIcon, Search, User, Key, Lock, ShieldAlert, RotateC
 import { supabase } from '../lib/supabase'
 import { safeCaughtErrorMessage } from '../lib/safeErrorMessages'
 import { hasAppPinConfigured } from '../lib/appPin'
+import { localDB } from '../lib/db'
 import LiquidSwitch from '../components/ui/LiquidSwitch'
 
 export default function Settings() {
@@ -26,6 +27,35 @@ export default function Settings() {
 
   // 4. Danger Zone
   const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [wipeBusy, setWipeBusy] = useState(false)
+  const [wipeMessage, setWipeMessage] = useState('')
+
+  // Server wipe first: if it fails, local queued entries are kept.
+  const wipeFinancialData = async () => {
+    if (deleteConfirmText !== 'DELETE' || wipeBusy) return
+    setWipeBusy(true)
+    setWipeMessage('')
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      const { error } = await supabase.rpc('reset_owner_financial_data')
+      if (error) throw error
+      if (user) {
+        try {
+          await localDB.transaction('rw', localDB.outbox, localDB.accountCache, localDB.contactCache, async () => {
+            await localDB.outbox.where('owner_id').equals(user.id).delete()
+            await localDB.accountCache.delete(user.id)
+            await localDB.contactCache.delete(user.id)
+          })
+        } catch {
+          // Reload below still clears in-memory state; cached rows are rewritten from the server.
+        }
+      }
+      window.location.reload()
+    } catch (err) {
+      setWipeMessage(safeCaughtErrorMessage(err, 'Could not clear your data. Nothing was changed.'))
+      setWipeBusy(false)
+    }
+  }
 
   useEffect(() => {
     const fetchSettings = async () => {
@@ -333,7 +363,7 @@ export default function Settings() {
                     <Trash2 className="w-4 h-4 mr-2" /> Danger Zone
                   </h3>
                   <p className="text-sm text-slate-400 mb-6">
-                    Deleting your account is irreversible. All transactions, accounts, and obligations will be wiped from the database permanently.
+                    Permanently clears every transaction, account, contact, obligation, savings vault and goal, budget, and list. Your login and profile stay. This cannot be undone, and unsynced offline entries on this device are discarded.
                   </p>
                   
                   <div className="flex flex-col space-y-1 max-w-md">
@@ -349,12 +379,16 @@ export default function Settings() {
                     />
                   </div>
 
-                  <button 
-                    disabled={deleteConfirmText !== 'DELETE'}
-                    className="mt-4 px-6 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-bold transition-all disabled:opacity-30 disabled:hover:bg-rose-600"
+                  <button
+                    type="button"
+                    onClick={wipeFinancialData}
+                    disabled={deleteConfirmText !== 'DELETE' || wipeBusy}
+                    className="mt-4 px-6 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-bold transition-all disabled:opacity-30 disabled:hover:bg-rose-600 inline-flex items-center gap-2"
                   >
+                    {wipeBusy && <Loader2 className="w-4 h-4 animate-spin" />}
                     Permanently Delete Data
                   </button>
+                  {wipeMessage && <p role="alert" className="mt-3 text-sm text-rose-300">{wipeMessage}</p>}
                 </div>
 
               </div>

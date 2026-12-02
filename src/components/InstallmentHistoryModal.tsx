@@ -1,5 +1,6 @@
+import FinancialModal from './ui/FinancialModal'
 import React, { useCallback, useEffect, useState } from 'react'
-import { CalendarDays, Check, Clock3, Loader2, X } from 'lucide-react'
+import { CalendarDays, Check, Clock3, Loader2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { formatIndiaDate } from '../lib/financeDate'
 import { toIndiaDateInputValue } from '../lib/financeDate'
@@ -69,19 +70,11 @@ export default function InstallmentHistoryModal({ isOpen, scheduleKind, schedule
 
   const today = toIndiaDateInputValue()
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-      <section role="dialog" aria-modal="true" aria-labelledby="installment-history-title" className="w-full max-w-xl max-h-[85vh] flex flex-col rounded-3xl border border-white/10 bg-slate-950 shadow-2xl text-white">
-        <header className="flex items-start justify-between gap-4 p-5 border-b border-white/10">
-          <div>
-            <h2 id="installment-history-title" className="text-lg font-bold">Payment history</h2>
-            <p className="mt-1 text-sm text-slate-400">{title} · confirm what actually happened</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close payment history" className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10"><X className="w-5 h-5" /></button>
-        </header>
-        <div className="overflow-y-auto p-4 space-y-2">
+    <FinancialModal title="Payment history" description={title} eyebrow="Installments" onClose={onClose} closeLabel="Close payment history" busy={saving !== null} className="financial-modal--history">
+        <div className="fm-body">
           <p className="px-1 pb-1 text-xs text-slate-500">Past installments start as unconfirmed. Marking one Paid records history only; it does not create or change an account transaction.</p>
           {error && <p role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
-          {isLoading ? <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-indigo-300" /></div> : items.map(item => {
+          <div className="fm-history-list">{isLoading ? <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-indigo-300" /></div> : items.map(item => {
             const pastOrDue = item.due_date <= today
             const statusLabel = item.status === 'PAID'
               ? (item.historical ? 'Paid before setup' : 'Paid in ledger')
@@ -112,8 +105,7 @@ export default function InstallmentHistoryModal({ isOpen, scheduleKind, schedule
           })}
           {!isLoading && items.length === 0 && <p className="py-8 text-center text-sm text-slate-500">No installment schedule is available.</p>}
         </div>
-        <footer className="p-4 border-t border-white/10"><button type="button" onClick={onClose} className="w-full rounded-xl bg-white/10 py-3 text-sm font-semibold hover:bg-white/15">Done</button></footer>
-      </section>
-    </div>
+        </div><footer className="fm-footer"><button type="button" onClick={onClose} className="w-full rounded-xl bg-white/10 py-3 text-sm font-semibold hover:bg-white/15">Done</button></footer>
+    </FinancialModal>
   )
 }

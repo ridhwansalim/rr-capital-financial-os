@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { calculateBudgetPeriod } from './budgetMath'
 import { nextMonthlyDueDate, type AccountHealthSetting } from './accountHealth'
@@ -8,6 +8,9 @@ import { localDB, type LocalTransaction } from './db'
 import { visibleOfflineItems } from './offlineOwnership'
 import { supabase } from './supabase'
 import type { FeatureFlags } from './optionalFeatures'
+import { usePageDataCache } from './pageData'
+import { concurrentReads } from './concurrentReads'
+import { vaultFinancialPosition } from './vaultAccounting'
 import { addIndiaCalendarDays as addIndiaDays, budgetTransactionWindow } from './dashboardInsightsMath'
 import { syncAndroidDashboardWidget } from './dashboardWidget'
 import { calculateWidgetMonthlyCommitments, calculateWidgetNetFlow30Day } from './dashboardWidgetMath'
@@ -17,13 +20,15 @@ export type DatedOccurrence = { id: string; scheduleId: string; name: string; ki
 export type AccountInsight = {
   id: string; name: string; type: string; balance: number; isLiquid: boolean; isCredit: boolean
   minimumBalance: number | null; belowMinimum: boolean; showNotices: boolean; creditLimit: number; creditOutstanding: number
+  creditLimitGroupId: string | null; creditPoolName: string | null; sharedCreditLimit: number; sharedCreditOutstanding: number
+  sharedAvailableCredit: number; sharedCreditUtilizationPercent: number | null; sharedCreditOverLimit: boolean
   creditUtilizationPercent: number | null; availableCredit: number | null; daysUntilStatement: number | null; daysUntilDue: number | null
   dated7DayDebits: number; dated30DayDebits: number; balanceAfterDated7DayDebits: number; balanceAfterDated30DayDebits: number
   coverage7Day: number | null; coverage30Day: number | null
 }
 export type CounterpartyExposure = { id: string; label: string; kind: 'profile' | 'contact' | 'unknown'; receivable: number; payable: number; net: number; obligationCount: number; settledAmount: number }
 export type BudgetInsight = { categoryId: string; categoryName: string; spent: number; carryover: number; available: number; remaining: number; utilizationPercent: number; projectedMonthEnd: number; isEstimate: true }
-export type SavingsGoalInsight = { id: string; name: string; targetAmount: number; savedAmount: number; progressPercent: number; targetGap: number; targetDate: string | null; requiredMonthlyContribution: number | null; recentMonthlyNetSavings: number; planningOnly: true }
+export type SavingsGoalInsight = { id: string; name: string; targetAmount: number; savedAmount: number; progressPercent: number; targetGap: number; targetDate: string | null; requiredMonthlyContribution: number | null; recentMonthlyNetSavings: number; planningOnly: false }
 export type OfflineInsight = { pendingCount: number; failedCount: number; lastAttemptAt: string | null; isOnline: boolean; items: LocalTransaction[] }
 export type DashboardInsights = {
   loading: boolean; error: string | null; ownerId: string | null; asOfDate: string
@@ -34,7 +39,7 @@ export type DashboardInsights = {
   nextOccurrenceBySchedule: Record<string, DatedOccurrence>; unassignedOccurrences: DatedOccurrence[]
   commitmentAdjustedRunwayDays: number | null; accounts: AccountInsight[]; lowBalanceAccountCount: number; creditAccountCount: number
   receivableTotal: number; payableTotal: number; counterparties: CounterpartyExposure[]; confirmedSettlementTotal: number
-  pendingApprovalCount: number; pendingApprovalItems: Array<{ id: string; label: string; amount: number; kind: string; totalBillAmount?: number | null }>
+  pendingApprovalCount: number; declinedRequestCount: number; pendingApprovalItems: Array<{ id: string; label: string; amount: number; kind: string; totalBillAmount?: number | null }>
   budgets: BudgetInsight[]; savingsGoals: SavingsGoalInsight[]; recentMonthlyNetSavings: number | null
   offline: OfflineInsight; alerts: ActionableAlert[]; approvalCount: number; offlineCount: number
 }
@@ -46,7 +51,7 @@ const emptyInsights = (ownerId: string | null): DashboardInsights => ({
   eligibleMonthlyExpense: 0, avgDailyEligiblePersonalExpense: 0, datedCommitments7Day: 0, datedCommitments30Day: 0,
   unassignedUndatedMonthlyEstimate: 0, datedOccurrences7Day: [], datedOccurrences30Day: [], nextDatedOccurrence: null, nextOccurrenceBySchedule: {}, unassignedOccurrences: [],
   commitmentAdjustedRunwayDays: null, accounts: [], lowBalanceAccountCount: 0, creditAccountCount: 0, receivableTotal: 0, payableTotal: 0,
-  counterparties: [], confirmedSettlementTotal: 0, pendingApprovalCount: 0, pendingApprovalItems: [], budgets: [], savingsGoals: [],
+  counterparties: [], confirmedSettlementTotal: 0, pendingApprovalCount: 0, declinedRequestCount: 0, pendingApprovalItems: [], budgets: [], savingsGoals: [],
   recentMonthlyNetSavings: null, offline: emptyOffline(), alerts: [], approvalCount: 0, offlineCount: 0,
 })
 
@@ -72,21 +77,21 @@ function accountFlags(type: string) {
 function numeric(value: unknown): number { const n = Number(value); return Number.isFinite(n) ? n : 0 }
 function money(value: number): string { return `₹${Math.round(value).toLocaleString('en-IN')}` }
 
-async function fetchAllTransactions(ownerId: string, fromDate: string, toDate: string): Promise<TransactionRow[]> {
+async function fetchAllTransactions(ownerId: string, fromDate: string, toDate: string, signal: AbortSignal): Promise<TransactionRow[]> {
   const rows: TransactionRow[] = []
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await supabase.from('transactions')
       .select('id,amount,fee_amount,created_at,status,description,from_account_id,to_account_id,tagged_profile_id,contact_id,category_id')
-      .eq('owner_id', ownerId).gte('created_at', indiaDateStartToIso(fromDate)).lt('created_at', indiaDateExclusiveEndToIso(toDate))
-      .order('created_at').order('id').range(offset, offset + 999)
+      .eq('owner_id', ownerId).is('savings_vault_movement_id',null).gte('created_at', indiaDateStartToIso(fromDate)).lt('created_at', indiaDateExclusiveEndToIso(toDate))
+      .order('created_at').order('id').range(offset, offset + 999).abortSignal(signal)
     if (error) throw error
     rows.push(...((data || []) as TransactionRow[]))
     if (!data || data.length < 1000) return rows
   }
 }
 
-async function fetchScheduleOccurrences(schedule: ScheduleRow, kind: 'CHITTI' | 'BANK_EMI', today: string): Promise<OccurrenceRow[]> {
-  const { data, error } = await supabase.rpc('list_installment_occurrences', { p_schedule_kind: kind, p_schedule_id: schedule.id })
+async function fetchScheduleOccurrences(schedule: ScheduleRow, kind: 'CHITTI' | 'BANK_EMI', today: string, signal: AbortSignal): Promise<OccurrenceRow[]> {
+  const { data, error } = await supabase.rpc('list_installment_occurrences', { p_schedule_kind: kind, p_schedule_id: schedule.id }).abortSignal(signal)
   if (!error && data?.length) {
     const rows = data as OccurrenceRow[]
     if (kind === 'BANK_EMI' && !schedule.end_date && schedule.start_date) {
@@ -107,19 +112,19 @@ async function fetchScheduleOccurrences(schedule: ScheduleRow, kind: 'CHITTI' | 
   return []
 }
 
-async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<DashboardInsights> {
+async function calculateInsights(ownerId: string, flags: FeatureFlags, signal: AbortSignal): Promise<DashboardInsights> {
   const today = toIndiaDateInputValue()
   const weekEnd = addIndiaDays(today, 7)
   const monthEndHorizon = addIndiaDays(today, 30)
   const { start: historyStart, endExclusive: historyEnd } = lastThreeCompleteMonths(today)
-  const query = async <T,>(promise: PromiseLike<{ data: T | null; error: { message: string } | null }>): Promise<T> => {
-    const { data, error } = await promise
+  const query = async <T,>(promise: PromiseLike<{ data: T | null; error: { message: string } | null }> & {abortSignal?: (signal: AbortSignal) => PromiseLike<{data:T|null;error:{message:string}|null}>}): Promise<T> => {
+    const { data, error } = await (promise.abortSignal ? promise.abortSignal(signal) : promise)
     if (error) throw new Error(error.message)
     return (data || []) as T
   }
 
-  const [accountRows, balanceRows, healthRows, chittiRows, emiRows, obligationRows, pendingObligations, pendingEmis, pendingSettlements, settlementRows, transactionRows, budgetRows, goalRows, contributionRows] = await Promise.all([
-    query<any[]>(supabase.from('accounts').select('id,name,type,credit_limit,opening_date').order('name')),
+  const [accountRows, balanceRows, healthRows, chittiRows, emiRows, obligationRows, pendingObligations, pendingEmis, pendingSettlements, declinedObligations, declinedEmis, declinedSettlements, settlementRows, transactionRows, budgetRows, goalRows, creditPoolRows, pendingAdjustments] = await Promise.all([
+    query<any[]>(supabase.from('accounts').select('id,name,type,credit_limit,credit_limit_group_id,opening_date').order('name')),
     query<any[]>(supabase.from('account_balances').select('id,balance')),
     flags.account_health ? query<AccountHealthSetting[]>(supabase.from('account_health_settings').select('account_id,minimum_balance,statement_day,due_day,show_notices')) : Promise.resolve([]),
     query<ScheduleRow[]>(supabase.from('chittis').select('id,name,status,start_date,duration_months,monthly_installment,months_paid').eq('status', 'ACTIVE')),
@@ -128,21 +133,42 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
     query<any[]>(supabase.from('obligations').select('id,creditor_profile_id,debtor_profile_id,shadow_contact_id,contact_id,profile_id,amount,total_bill_amount,description').eq('status', 'PENDING_APPROVAL').neq('owner_id', ownerId).or(`creditor_profile_id.eq.${ownerId},debtor_profile_id.eq.${ownerId}`)),
     query<any[]>(supabase.from('recurring_emis').select('id,name,amount').eq('status', 'PENDING_APPROVAL').eq('counterparty_profile_id', ownerId)),
     query<any[]>(supabase.from('settlements').select('id,amount,obligation_id').eq('status', 'PENDING_APPROVAL').eq('counterparty_profile_id', ownerId)),
+    query<any[]>(supabase.from('obligations').select('id').eq('status', 'DECLINED').eq('owner_id', ownerId)),
+    query<any[]>(supabase.from('recurring_emis').select('id').eq('status', 'DECLINED').eq('owner_id', ownerId)),
+    query<any[]>(supabase.from('settlements').select('id').eq('status', 'DECLINED').eq('initiator_id', ownerId).is('initiator_dismissed_at', null)),
     query<any[]>(supabase.from('settlements').select('id,amount,obligation_id,initiator_id,counterparty_profile_id,status').eq('status', 'COMPLETED').or(`initiator_id.eq.${ownerId},counterparty_profile_id.eq.${ownerId}`)),
-    fetchAllTransactions(ownerId, historyStart, today),
+    fetchAllTransactions(ownerId, historyStart, today, signal),
     flags.budgets ? query<any[]>(supabase.from('budget_envelopes').select('id,category_id,monthly_limit,rollover_enabled,created_at')) : Promise.resolve([]),
-    flags.savings_goals ? query<any[]>(supabase.from('savings_goals').select('id,name,target_amount,target_date,created_at')) : Promise.resolve([]),
-    flags.savings_goals ? query<any[]>(supabase.from('savings_goal_contributions').select('id,goal_id,amount,contributed_on')) : Promise.resolve([]),
+    query<any[]>(supabase.from('savings_vaults').select('id,name,target_amount,target_date,current_balance,balance_mode,exclude_from_liquidity')),
+    query<any[]>(supabase.from('shared_credit_limit_groups').select('id,name,credit_limit')),
+    query<any[]>(supabase.from('debt_adjustments').select('id,offset_amount').eq('status','PENDING_APPROVAL').eq('counterparty_profile_id',ownerId)),
   ])
   const monthlyCommitmentsThisMonth = calculateWidgetMonthlyCommitments(today, ownerId, chittiRows, emiRows)
 
   const balances = new Map<string, number>((balanceRows as any[]).map(row => [row.id, numeric(row.balance)]))
   const ownedAccountIds = new Set<string>((accountRows as any[]).map(row => row.id))
+  const creditPools = new Map<string, { name: string; limit: number; outstanding: number }>()
+  for (const account of accountRows as any[]) {
+    if (!account.credit_limit_group_id || !accountFlags(account.type).credit) continue
+    const id = account.credit_limit_group_id
+    const pool = creditPools.get(id) || { name: '', limit: 0, outstanding: 0 }
+    pool.outstanding += Math.max(0, -(balances.get(account.id) || 0))
+    creditPools.set(id, pool)
+  }
+  for (const pool of creditPoolRows as any[]) {
+    const stats = creditPools.get(pool.id)
+    if (stats) { stats.name = pool.name || 'Shared credit pool'; stats.limit = numeric(pool.credit_limit) }
+  }
+  for (const account of accountRows as any[]) {
+    const stats = account.credit_limit_group_id ? creditPools.get(account.credit_limit_group_id) : null
+    if (stats && !stats.limit) stats.limit = numeric(account.credit_limit)
+  }
   const healthByAccount = new Map(healthRows.map(row => [row.account_id, row]))
   const pendingItems = [
     ...pendingObligations.map(row => ({ id: row.id, label: row.description || (row.total_bill_amount ? 'Split bill share' : 'Debt / IOU request'), amount: numeric(row.amount), kind: row.total_bill_amount ? 'split' : 'obligation', totalBillAmount: row.total_bill_amount == null ? null : numeric(row.total_bill_amount) })),
     ...pendingEmis.map(row => ({ id: row.id, label: row.name || 'Recurring EMI request', amount: numeric(row.amount), kind: 'emi' })),
     ...pendingSettlements.map(row => ({ id: row.id, label: 'Settlement confirmation', amount: numeric(row.amount), kind: 'settlement' })),
+    ...pendingAdjustments.map(row => ({id:row.id,label:'Balance adjustment approval',amount:numeric(row.offset_amount),kind:'adjustment'})),
   ]
 
   const personalTransactions = transactionRows.filter(row => isEligiblePersonalScoreTransaction(row, ownedAccountIds))
@@ -162,15 +188,15 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
   const recentNetSavings = recentIncome - historyExpenses
   const recentMonthlyNetSavings = historyDays > 0 ? (recentNetSavings / historyDays) * averageMonthDays : 0
 
-  const scheduleJobs: Array<Promise<{ row: ScheduleRow; kind: 'chitti' | 'emi'; href: string; occurrences: OccurrenceRow[]; accountId: string | null }>> = []
+  const scheduleJobs: Array<() => Promise<{ row: ScheduleRow; kind: 'chitti' | 'emi'; href: string; occurrences: OccurrenceRow[]; accountId: string | null }>> = []
   for (const chitti of chittiRows) {
     if (numeric(chitti.months_paid) >= numeric(chitti.duration_months)) continue
-    scheduleJobs.push(fetchScheduleOccurrences(chitti, 'CHITTI', today).then(occurrences => ({ row: chitti, kind: 'chitti' as const, href: '/chittis', occurrences, accountId: null })))
+    scheduleJobs.push(() => fetchScheduleOccurrences(chitti, 'CHITTI', today, signal).then(occurrences => ({ row: chitti, kind: 'chitti' as const, href: '/chittis', occurrences, accountId: null })))
   }
   for (const emi of emiRows) {
     if (emi.type === 'personal' && emi.owner_id === ownerId) {
       const paid = numeric(emi.owner_months_paid)
-      scheduleJobs.push(fetchScheduleOccurrences(emi, 'BANK_EMI', today).then(occurrences => ({ row: emi, kind: 'emi' as const, href: '/calendar', occurrences: occurrences.filter(item => item.installment_number > paid), accountId: emi.initiator_account_id || emi.account_id || null })))
+      scheduleJobs.push(() => fetchScheduleOccurrences(emi, 'BANK_EMI', today, signal).then(occurrences => ({ row: emi, kind: 'emi' as const, href: '/calendar', occurrences: occurrences.filter(item => item.installment_number > paid), accountId: emi.initiator_account_id || emi.account_id || null })))
       continue
     }
     // In a peer EMI, only the debtor has an expected personal debit. Payment
@@ -179,12 +205,13 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
     const isCounterpartyDebtor = emi.type === 'lent' && emi.counterparty_profile_id === ownerId
     if (!isOwnerDebtor && !isCounterpartyDebtor) continue
     if (!emi.start_date) continue
+    const scheduleStart = emi.start_date
     const paid = isOwnerDebtor ? numeric(emi.owner_months_paid) : numeric(emi.counterparty_months_paid)
     const installment = paid + 1
     if (emi.end_date && monthlyInstallmentDate(emi.start_date, installment) > emi.end_date) continue
-    scheduleJobs.push(Promise.resolve({ row: emi, kind: 'emi', href: '/calendar', accountId: null, occurrences: [{ installment_number: installment, due_date: monthlyInstallmentDate(emi.start_date, installment), amount: numeric(emi.amount), status: 'SCHEDULED' }] }))
+    scheduleJobs.push(() => Promise.resolve({ row: emi, kind: 'emi', href: '/calendar', accountId: null, occurrences: [{ installment_number: installment, due_date: monthlyInstallmentDate(scheduleStart, installment), amount: numeric(emi.amount), status: 'SCHEDULED' }] }))
   }
-  const schedules = await Promise.all(scheduleJobs)
+  const schedules = await concurrentReads(scheduleJobs, 8, signal)
   const datedAll: DatedOccurrence[] = []
   const unassigned: DatedOccurrence[] = []
   const undatedMonthlyEstimate = new Map<string, { amount: number; kind: 'chitti' | 'emi'; href: string }>()
@@ -228,6 +255,10 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
     const setting = healthByAccount.get(row.id)
     const creditLimit = numeric(row.credit_limit)
     const creditOutstanding = Math.max(0, -balance)
+    const creditPool = row.credit_limit_group_id ? creditPools.get(row.credit_limit_group_id) : null
+    const sharedCreditLimit = creditPool ? creditPool.limit : creditLimit
+    const sharedCreditOutstanding = creditPool ? creditPool.outstanding : creditOutstanding
+    const sharedAvailableCredit = sharedCreditLimit - sharedCreditOutstanding
     const monthDebits = in30.filter(item => item.accountId === row.id).reduce((sum, item) => sum + item.amount, 0)
     const weekDebits = in7.filter(item => item.accountId === row.id).reduce((sum, item) => sum + item.amount, 0)
     const statement = flags.credit && setting?.statement_day != null ? nextMonthlyDueDate(setting.statement_day) : null
@@ -237,8 +268,12 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
       minimumBalance: setting?.minimum_balance == null ? null : numeric(setting.minimum_balance),
       belowMinimum: flags.liquid && setting?.minimum_balance != null && balance < numeric(setting.minimum_balance),
       showNotices: setting?.show_notices === true,
+      creditLimitGroupId: row.credit_limit_group_id || null, creditPoolName: creditPool?.name || null,
+      sharedCreditLimit, sharedCreditOutstanding, sharedAvailableCredit,
+      sharedCreditUtilizationPercent: flags.credit && sharedCreditLimit > 0 ? sharedCreditOutstanding / sharedCreditLimit * 100 : null,
+      sharedCreditOverLimit: Boolean(creditPool && sharedAvailableCredit < 0),
       creditLimit, creditOutstanding, creditUtilizationPercent: flags.credit && creditLimit > 0 ? creditOutstanding / creditLimit * 100 : null,
-      availableCredit: flags.credit ? Math.max(0, creditLimit - creditOutstanding) : null,
+      availableCredit: flags.credit ? sharedAvailableCredit : null,
       daysUntilStatement: statement?.daysUntil ?? null, daysUntilDue: due?.daysUntil ?? null,
       dated7DayDebits: weekDebits, dated30DayDebits: monthDebits,
       balanceAfterDated7DayDebits: flags.liquid ? balance - weekDebits : 0,
@@ -247,8 +282,9 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
       coverage30Day: flags.liquid && monthDebits > 0 ? balance / monthDebits : flags.liquid ? null : null,
     }
   })
-  const totalNetWorth = accountRowsInsights.reduce((sum, row) => sum + row.balance, 0)
-  const liquidBalance = accountRowsInsights.filter(row => row.isLiquid).reduce((sum, row) => sum + row.balance, 0)
+  const vaultPosition = vaultFinancialPosition(goalRows, accountRowsInsights.filter(row => row.isLiquid).reduce((sum, row) => sum + row.balance, 0))
+  const totalNetWorth = accountRowsInsights.reduce((sum, row) => sum + row.balance, 0) + vaultPosition.separateAssets
+  const liquidBalance = vaultPosition.spendableBalance
 
   const profileIds = [...new Set((obligationRows as ObligationRow[]).flatMap(row => [row.creditor_profile_id, row.debtor_profile_id]).filter((id): id is string => Boolean(id) && id !== ownerId))]
   const [contactsResult, profileLabelsResult] = await Promise.all([
@@ -291,7 +327,7 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
       return date < earliest ? date : earliest
     }, today)
     const budgetWindow = budgetTransactionWindow(earliestBudget, historyStart, today)
-    const budgetTransactions = await fetchAllTransactions(ownerId, budgetWindow.fromDate, budgetWindow.toDateExclusive)
+    const budgetTransactions = await fetchAllTransactions(ownerId, budgetWindow.fromDate, budgetWindow.toDateExclusive, signal)
     const eligibleExpenseRows = budgetTransactions.filter(row => row.status === 'COMPLETED' && row.from_account_id && !row.to_account_id && !row.contact_id && !row.tagged_profile_id)
     const byEnvelope = new Map<string, Map<string, number>>()
     for (const envelope of budgetRows as any[]) {
@@ -318,15 +354,13 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
   }
 
   let savingsGoals: SavingsGoalInsight[] = []
-  if (flags.savings_goals && goalRows.length) {
-    const savedByGoal = new Map<string, number>()
-    for (const contribution of contributionRows as any[]) savedByGoal.set(contribution.goal_id, (savedByGoal.get(contribution.goal_id) || 0) + numeric(contribution.amount))
-    savingsGoals = (goalRows as any[]).map(goal => {
-      const savedAmount = savedByGoal.get(goal.id) || 0
+  if (goalRows.length) {
+    savingsGoals = (goalRows as any[]).filter(goal=>numeric(goal.target_amount)>0).map(goal => {
+      const savedAmount = numeric(goal.current_balance)
       const targetAmount = numeric(goal.target_amount)
       const targetGap = Math.max(0, targetAmount - savedAmount)
       const monthsLeft = goal.target_date ? monthsUntilTarget(today, goal.target_date) : 0
-      return { id: goal.id, name: goal.name, targetAmount, savedAmount, progressPercent: targetAmount > 0 ? Math.min(100, savedAmount / targetAmount * 100) : 0, targetGap, targetDate: goal.target_date, requiredMonthlyContribution: goal.target_date ? monthsLeft > 0 ? targetGap / monthsLeft : targetGap : null, recentMonthlyNetSavings, planningOnly: true }
+      return { id: goal.id, name: goal.name, targetAmount, savedAmount, progressPercent: targetAmount > 0 ? Math.min(100, savedAmount / targetAmount * 100) : 0, targetGap, targetDate: goal.target_date, requiredMonthlyContribution: goal.target_date ? monthsLeft > 0 ? targetGap / monthsLeft : targetGap : null, recentMonthlyNetSavings, planningOnly: false }
     })
   }
 
@@ -358,8 +392,10 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
     receivableTotal: [...exposureByParty.values()].reduce((sum, row) => sum + row.receivable, 0),
     payableTotal: [...exposureByParty.values()].reduce((sum, row) => sum + row.payable, 0),
     counterparties: [...exposureByParty.values()].filter(row => row.receivable || row.payable).sort((a,b) => (b.receivable + b.payable) - (a.receivable + a.payable)),
-    confirmedSettlementTotal, pendingApprovalCount: pendingItems.length, pendingApprovalItems: pendingItems,
-    budgets: budgetInsights, savingsGoals, recentMonthlyNetSavings: flags.savings_goals ? recentMonthlyNetSavings : null,
+    confirmedSettlementTotal, pendingApprovalCount: pendingItems.length,
+    declinedRequestCount: declinedObligations.length + declinedEmis.length + declinedSettlements.length,
+    pendingApprovalItems: pendingItems,
+    budgets: budgetInsights, savingsGoals, recentMonthlyNetSavings,
     offline: emptyOffline(), alerts, approvalCount: pendingItems.length, offlineCount: 0,
   }
 }
@@ -367,7 +403,9 @@ async function calculateInsights(ownerId: string, flags: FeatureFlags): Promise<
 export const DashboardInsightsContext = createContext<DashboardInsights | null>(null)
 export function useDashboardInsightsContext(): DashboardInsights | null { return useContext(DashboardInsightsContext) }
 
-export function useDashboardInsights(ownerId: string | null, flags: FeatureFlags = {}): DashboardInsights {
+export function useDashboardInsights(ownerId: string | null, flags: FeatureFlags = {}, enabled = true): DashboardInsights {
+  const pageCache=usePageDataCache()
+  const generation=useSyncExternalStore(pageCache.subscribe,pageCache.getGeneration,pageCache.getGeneration)
   const outboxRows = useLiveQuery(async () => {
     if (!ownerId) return []
     try { return await localDB.outbox.where('owner_id').equals(ownerId).toArray() } catch { return [] }
@@ -393,12 +431,12 @@ export function useDashboardInsights(ownerId: string | null, flags: FeatureFlags
   useEffect(() => {
     let active = true
     const userId = ownerId
-    if (!userId) return
-    void calculateInsights(userId, flags).then(result => { if (active) setServerData(result) }).catch(error => {
-      if (active) setServerData({ ...emptyInsights(userId), loading: false, error: error instanceof Error ? error.message : 'Could not refresh financial insights.' })
+    if (!userId || !enabled) return
+    void pageCache.load(`workspace-insights:${JSON.stringify(flags)}`,signal=>calculateInsights(userId,flags,signal)).then(result => { if (active && result.generation===pageCache.getGeneration()) setServerData(result.data) }).catch(error => {
+      if (active && generation===pageCache.getGeneration()) setServerData(current=>({ ...(current.ownerId===userId?current:emptyInsights(userId)), loading:false,error:error instanceof Error?error.message:'Could not refresh financial insights.' }))
     })
     return () => { active = false }
-  }, [ownerId, flags, revision])
+  }, [pageCache, ownerId, flags, revision, generation, enabled])
   const ownerScopedData = serverData.ownerId === ownerId ? serverData : emptyInsights(ownerId)
   const result = useMemo(() => ({ ...ownerScopedData, offline, offlineCount: offline.pendingCount + offline.failedCount, alerts: [
     ...offline.items.map(item => ({ id: `offline-${item.id ?? item.request_id ?? item.created_at}`, title: item.sync_status === 'failed' ? 'Offline transaction needs attention' : 'Transaction waiting to sync', detail: item.description || money(numeric(item.amount)), href: '/offline', kind: 'offline' as const })),
@@ -410,9 +448,10 @@ export function useDashboardInsights(ownerId: string | null, flags: FeatureFlags
     if (ownerId && (result.loading || result.error)) return
     const nextDue = result.nextDatedOccurrence
     void syncAndroidDashboardWidget({
+      ownerId,
       signedIn: Boolean(ownerId),
       netWorth: result.netWorth,
-      safeLeftover: result.safeLeftoverThisMonth,
+      availableBalance: result.liquidBalance,
       netFlow30Day: result.netFlow30Day,
       nextDueName: nextDue?.name || 'No upcoming due',
       nextDueDate: nextDue?.dueDate || '',

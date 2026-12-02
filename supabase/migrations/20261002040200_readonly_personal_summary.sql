@@ -13,6 +13,7 @@ DECLARE
   v_summary jsonb;
 BEGIN
   v_user := private.require_user();
+  PERFORM private.assert_perry_owner(v_user);
 
   WITH personal_transactions AS MATERIALIZED (
     SELECT t.id, t.from_account_id, t.to_account_id, t.amount,

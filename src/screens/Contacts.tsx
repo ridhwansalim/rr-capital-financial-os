@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import PageHeader from '../components/PageHeader'
 import { Users, User, Pencil, Loader2, Check, X, Link2, Trash2, Search, UserCheck } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { usePageOwnerId, usePageSnapshot } from '../lib/pageData'
 import { safeCaughtErrorMessage } from '../lib/safeErrorMessages'
 import { formatIndiaDate } from '../lib/financeDate'
 
@@ -18,8 +19,7 @@ interface ProfileSearchResult {
 }
 
 export default function Contacts() {
-  const [contacts, setContacts] = useState<ShadowContact[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const ownerId=usePageOwnerId()
   
   // Existing Edit State
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -32,31 +32,12 @@ export default function Contacts() {
   const [searchResults, setSearchResults] = useState<ProfileSearchResult[]>([])
   const [isProcessing, setIsProcessing] = useState(false)
 
-  const fetchContacts = async () => {
-    setIsLoading(true)
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const user = session?.user
-      if (!user) return
-
-      const { data, error } = await supabase
-        .from('contacts')
-        .select('id, name, created_at')
-        .eq('owner_id', user.id)
-        .order('name', { ascending: true })
-
-      if (error) throw error
-      if (data) setContacts(data)
-    } catch {
-      console.error('Could not load contacts')
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    fetchContacts()
-  }, [])
+  const loadContacts=useCallback(async()=>{
+    const {data,error}=await supabase.from('contacts').select('id,name,created_at').eq('owner_id',ownerId).order('name',{ascending:true})
+    if(error) throw error
+    return (data || []) as ShadowContact[]
+  },[ownerId])
+  const {data:contacts=[],isLoading,refresh:fetchContacts}=usePageSnapshot('contacts',loadContacts)
 
   // 1. Existing Inline Edit Logic
   const startEditing = (contact: ShadowContact) => {
@@ -78,7 +59,7 @@ export default function Contacts() {
       
       if (error) throw error
       
-      setContacts(contacts.map(c => c.id === id ? { ...c, name: editName.trim() } : c))
+      fetchContacts()
       setEditingId(null)
     } catch (error: any) {
       alert(safeCaughtErrorMessage(error, 'Could not update this contact. Try again.'))
@@ -242,7 +223,7 @@ export default function Contacts() {
                   </div>
 
                   {searchResults.length > 0 && (
-                    <div className="bg-black/60 border border-white/10 rounded-xl overflow-hidden mt-2">
+                    <div className="rr-menu-surface bg-black/60 border border-white/10 rounded-xl overflow-hidden mt-2">
                       {searchResults.map(profile => (
                         <button 
                           key={profile.id}

@@ -1,0 +1,35 @@
+/* The approved calendar menu's surface and selection treatment, shared platform-wide. */
+.rr-select {position:relative;display:inline-flex;vertical-align:middle;min-width:0;padding:0!important;border:0!important;background:transparent!important;}
+.account-create-select > .rr-select,.account-create-field > .rr-select,.accounts-filter > .rr-select,.vault-history-controls .rr-select {width:100%;}
+.rr-select[hidden] {display:none;}
+.rr-select-display {box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-soft);color:var(--ink);font:inherit;line-height:1.4;}
+.rr-select-display > span {display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rr-select-display > svg {flex-shrink:0;color:var(--brand-primary);}
+.rr-select > select.rr-select-native {position:absolute!important;inset:0!important;display:block!important;box-sizing:border-box;width:100%!important;height:100%!important;margin:0!important;opacity:0!important;cursor:pointer;}
+.rr-select:focus-within .rr-select-display {border-color:var(--brand-primary);box-shadow:0 0 0 3px var(--brand-tint);}
+.rr-select[data-disabled] .rr-select-display {opacity:.55;cursor:not-allowed;}
+:has(> .rr-select) > .lucide-chevron-down {display:none;}
+.relative:has(> .rr-select) > svg {z-index:1;pointer-events:none;}
+.rr-dropdown-panel {position:fixed;inset:auto;margin:0;box-sizing:border-box;min-width:0;overflow:auto;overscroll-behavior:auto;scrollbar-width:none;-ms-overflow-style:none;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--surface-strong);color:var(--ink);box-shadow:0 8px 24px rgb(0 0 0 / .18);z-index:1000;}
+.rr-dropdown-panel::backdrop {background:transparent;}
+.rr-dropdown-panel::-webkit-scrollbar {display:none;width:0;height:0;}
+.rr-dropdown-options {display:contents;}
+.rr-dropdown-entry {display:block;}
+.rr-dropdown-group {display:block;padding:8px 12px 4px;color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;}
+.rr-dropdown-panel .rr-dropdown-option {display:block;box-sizing:border-box;width:100%;min-height:36px;padding:8px 12px;border:0;border-radius:8px;background:transparent;color:inherit;text-align:left;font:inherit;font-size:14px;font-variant-numeric:tabular-nums;line-height:1.4;overflow-wrap:anywhere;}
+.rr-dropdown-panel .rr-dropdown-option:is(:hover,[data-active="true"]) {background:var(--brand-tint);}
+.rr-dropdown-panel .rr-dropdown-option[aria-selected="true"] {background:var(--brand-primary);color:var(--on-brand,#fff);font-weight:700;}
+.rr-dropdown-panel .rr-dropdown-option:disabled {opacity:.4;cursor:not-allowed;}
+.rr-dropdown-panel .rr-dropdown-option[data-placeholder="true"][aria-selected="true"] {background:transparent;color:inherit;font-weight:400;}
+/* Async people/search menus retain their data flows and use the same surface. */
+.rr-menu-surface {box-sizing:border-box;max-width:100%;overflow-x:hidden;overflow-y:auto;overscroll-behavior:auto;scrollbar-width:none!important;-ms-overflow-style:none;padding:4px!important;border:1px solid var(--line)!important;border-radius:12px!important;background:var(--surface-strong)!important;color:var(--ink)!important;box-shadow:0 8px 24px rgb(0 0 0 / .18)!important;backdrop-filter:none!important;}
+.rr-menu-surface::-webkit-scrollbar {display:none!important;width:0!important;height:0!important;}
+.rr-menu-surface button {min-height:36px;border:0!important;border-radius:8px!important;background:transparent;color:var(--ink)!important;}
+.rr-menu-surface button :is(span,strong,p) {color:inherit!important;}
+.rr-menu-surface button p + p {color:var(--muted)!important;}
+.rr-menu-surface :is(small,button small) {color:var(--muted)!important;}
+.rr-menu-surface button:is(:hover,:focus-visible) {background:var(--brand-tint)!important;}
+.rr-menu-surface button:is([aria-selected="true"],[aria-checked="true"],.is-selected) {background:var(--brand-primary)!important;color:var(--on-brand,#fff)!important;font-weight:700;}
+.rr-menu-surface button:is([aria-selected="true"],[aria-checked="true"],.is-selected) :is(span,strong,p,small,svg) {color:inherit!important;}
+.liquid-search-dialog .rr-menu-surface.liquid-suggestions {--liquid-search-ink:var(--ink)!important;--liquid-search-muted:var(--muted)!important;--liquid-search-glass:var(--surface-strong)!important;background:var(--surface-strong)!important;}
+@media(prefers-reduced-motion:no-preference){.rr-dropdown-panel:popover-open{animation:rr-dropdown-enter 140ms cubic-bezier(.16,1,.3,1);transform-origin:top;}.rr-dropdown-panel[data-side="top"]{transform-origin:bottom;}@keyframes rr-dropdown-enter{from{opacity:0;transform:translateY(-3px) scale(.98)}to{opacity:1;transform:none}}}

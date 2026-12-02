@@ -1,0 +1,21 @@
+BEGIN;
+INSERT INTO auth.users(id,email) VALUES('00000000-0000-4000-a000-000000001701','reset-test@example.invalid');
+INSERT INTO public.profiles(id) VALUES('00000000-0000-4000-a000-000000001701') ON CONFLICT DO NOTHING;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-a000-000000001701',true);
+INSERT INTO public.accounts(id,owner_id,name,type,opening_balance,opening_date) VALUES('10000000-0000-4000-a000-000000001701','00000000-0000-4000-a000-000000001701','Reset test','bank',1000,'2020-01-01');
+INSERT INTO private.owner_data_resets(owner_id,reset_at) VALUES('00000000-0000-4000-a000-000000001701',now());
+INSERT INTO private.retired_ledger_request_ids(owner_id,request_id) VALUES('00000000-0000-4000-a000-000000001701','60000000-0000-4000-a000-000000001701');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ IF public.get_financial_reset_state() IS NULL THEN RAISE EXCEPTION 'Own reset not returned';END IF;
+ BEGIN PERFORM public.post_ledger_transaction('60000000-0000-4000-a000-000000001701','10000000-0000-4000-a000-000000001701',NULL,10,0,'Retired queue',now(),NULL,NULL,NULL,NULL);RAISE EXCEPTION 'Retired queue replayed';EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL;END;
+ PERFORM public.post_ledger_transaction('60000000-0000-4000-a000-000000001702','10000000-0000-4000-a000-000000001701',NULL,10,0,'Fresh backdated entry',now()-interval '1 day',NULL,NULL,NULL,NULL);
+ IF (SELECT count(*) FROM transactions WHERE owner_id='00000000-0000-4000-a000-000000001701')<>1 THEN RAISE EXCEPTION 'Fresh entry rejected or replay persisted';END IF;
+ BEGIN PERFORM reset_at FROM private.owner_data_resets;RAISE EXCEPTION 'Private reset table exposed';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+END $$;
+RESET ROLE;
+INSERT INTO public.parsed_transaction_suggestions(owner_id,candidate_key,amount,direction,description,bank,account_suffix,source,received_at,ledger_request_id) VALUES('00000000-0000-4000-a000-000000001701','retired-candidate',10,'expense','Old test message','','','sms',now()-interval '1 day',gen_random_uuid());
+DO $$ BEGIN IF EXISTS(SELECT 1 FROM parsed_transaction_suggestions WHERE candidate_key='retired-candidate') THEN RAISE EXCEPTION 'Old native suggestion reimported';END IF;END $$;
+SET LOCAL ROLE anon;
+DO $$ BEGIN BEGIN PERFORM public.get_financial_reset_state();RAISE EXCEPTION 'Anonymous reset read';EXCEPTION WHEN insufficient_privilege THEN NULL;END;END $$;
+ROLLBACK;

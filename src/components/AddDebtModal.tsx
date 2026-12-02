@@ -1,8 +1,14 @@
+import AppSelect from './ui/AppSelect'
+import ModalChangeText from './ui/ModalChangeText'
+import DropdownPanel from './ui/DropdownPanel'
+import DateInput from './ui/DateInput'
 import React, { useState, useEffect, useRef } from 'react'
-import { X, Search, UserPlus, IndianRupee, User, Users, Loader2, Wallet } from 'lucide-react'
+import { X, IndianRupee, Loader2, ChevronDown } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { indiaDateInputToIso, isDateBeforeOpeningDate, toIndiaDateInputValue } from '../lib/financeDate'
 import { safeCaughtErrorMessage } from '../lib/safeErrorMessages'
+import { formatINR } from '../lib/formatCurrency'
+import FinancialModal from './ui/FinancialModal'
 import LiquidGlassSwitcher from './ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from './ui/liquidGlassSwitcherItem'
 
@@ -35,6 +41,7 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearching, setIsSearching] = useState(false)
   const [isFocused, setIsFocused] = useState(false)
+  const personInput = useRef<HTMLInputElement>(null)
   const [searchResults, setSearchResults] = useState<SearchEntity[]>([])
   const [myContacts, setMyContacts] = useState<SearchEntity[]>([])
   const [selectedEntity, setSelectedEntity] = useState<SearchEntity | null>(null)
@@ -62,7 +69,8 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
 
       const [contactResult, accountResult, balanceResult] = await Promise.all([
         supabase.from('contacts').select('id, name').eq('owner_id', user.id).order('name').limit(10),
-        supabase.from('accounts').select('id, name, opening_date').eq('owner_id', user.id).order('name'),
+        // RLS returns accounts owned by this user and accounts shared with them.
+        supabase.from('accounts').select('id, name, opening_date').order('name'),
         supabase.from('account_balances').select('id, balance'),
       ])
 
@@ -212,123 +220,76 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="app-financial-entry-modal app-debt-entry-modal w-full max-w-md p-3 sm:p-6 rounded-3xl backdrop-blur-2xl bg-white/10 border border-white/20 shadow-2xl relative animate-in zoom-in-95 duration-200 text-white max-h-[calc(100dvh-1rem)] overflow-hidden">
-        
-        <div className="mb-2.5 flex shrink-0 items-start justify-between gap-3">
-          <h2 className="flex min-w-0 items-center pt-1 text-left text-lg font-bold sm:text-xl">
-            <Users className="mr-2 h-5 w-5 shrink-0 text-emerald-400" /> Track P2P Debt
-          </h2>
-          <button type="button" aria-label="Close debt form" onClick={() => handleClose()} className="-mr-1 -mt-1 shrink-0 rounded-full p-2 text-white/60 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="app-debt-entry-form flex flex-col space-y-2 sm:space-y-4">
+    <FinancialModal title="Track P2P Debt" eyebrow="People & payments" onClose={() => handleClose()} closeLabel="Close debt form" busy={isSubmitting} className="financial-modal--debt" motionKey={type}>
+        <form onSubmit={handleSubmit} className="fm-form"><div className="fm-body">
           
-          <LiquidGlassSwitcher activeKey={type} label="Debt direction" className="app-modal-liquid-switcher w-full">
+          <LiquidGlassSwitcher activeKey={type} label="Debt direction" className="app-modal-liquid-switcher app-debt-direction-switcher w-full">
             {(['lent', 'borrowed'] as const).map((t) => (
               <button
                 key={t} type="button" onClick={() => setType(t)}
-                {...liquidGlassItemProps(t, type === t, 'min-w-0 flex-1 px-2 py-2 text-xs font-bold capitalize sm:text-sm')}
+                {...liquidGlassItemProps(t, type === t, 'min-w-0 flex-1 justify-center px-2 py-2 text-center text-xs font-bold capitalize sm:text-sm')}
               >
                 I {t}
               </button>
             ))}
           </LiquidGlassSwitcher>
 
-          <div className="grid grid-cols-1 min-[360px]:grid-cols-[minmax(0,1fr)_minmax(132px,0.85fr)] gap-3 items-stretch">
-            <div className="flex min-w-0 flex-col items-center justify-center space-y-1 py-3 bg-black/20 rounded-2xl border border-white/5">
-              <label htmlFor="debt-amount" className="text-white/50 text-xs font-medium uppercase tracking-wider">Amount</label>
+          <div className="fm-money-date">
+            <div className="fm-money">
+              <label htmlFor="debt-amount">Amount</label>
               <div className="flex min-w-0 items-center justify-center text-4xl font-black">
-                <IndianRupee className="w-7 h-7 shrink-0 text-white/50 mr-1" />
+                <IndianRupee className="w-8 h-8 shrink-0 text-white/50 mr-1" />
                 <input id="debt-amount" type="number" step="0.01" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} className="min-w-0 bg-transparent border-none outline-none text-center w-full max-w-[200px] placeholder:text-white/20 appearance-none text-emerald-400" required disabled={isSubmitting} />
               </div>
             </div>
-            <div className="flex min-w-0 flex-col justify-center space-y-1 rounded-2xl border border-white/5 bg-black/20 px-3 py-2">
-              <label htmlFor="debt-occurrence-date" className="text-[10px] font-semibold tracking-wide text-white/50 uppercase">Occurred on</label>
-              <input id="debt-occurrence-date" aria-describedby="debt-occurrence-help" type="date" required value={transactionDate} max={toIndiaDateInputValue()} onChange={event => setTransactionDate(event.target.value)} disabled={isSubmitting} className="min-w-0 w-full color-scheme-dark bg-transparent text-sm text-white outline-none" />
+            <div className="fm-date">
+              <label htmlFor="debt-occurrence-date" className="text-xs font-semibold tracking-wide text-white/50 uppercase">Occurred on</label>
+              <DateInput id="debt-occurrence-date" aria-describedby="debt-occurrence-help" type="date" required value={transactionDate} max={toIndiaDateInputValue()} onChange={event => setTransactionDate(event.target.value)} disabled={isSubmitting} className="w-full color-scheme-dark bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50" />
               <span id="debt-occurrence-help" className="sr-only">The day the money was lent or borrowed.</span>
             </div>
           </div>
 
-          <div className="flex flex-col space-y-1 relative">
-            <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">
-              {type === 'lent' ? 'Who borrowed it?' : 'Who lent it to you?'}
+          <div className="fm-grid">
+          <div className="fm-field fm-wide relative" data-fm-motion="debt-person">
+            <label htmlFor="debt-person" className="text-xs font-semibold tracking-wide text-white/50 uppercase">
+              <ModalChangeText text={type === 'lent' ? 'Who borrowed it?' : 'Who lent it to you?'}/>
             </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Search className="h-4 w-4 text-white/40" />
-              </div>
-              <input type="text" placeholder="Search user or add shadow contact..." value={selectedEntity ? selectedEntity.name : (newShadowName || searchQuery)} onChange={(e) => { setSelectedEntity(null); setNewShadowName(''); setSearchQuery(e.target.value) }} onFocus={() => setIsFocused(true)} onBlur={() => setTimeout(() => setIsFocused(false), 200)} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-10 py-3 text-white placeholder:text-white/20 outline-none focus:border-emerald-500/50 transition-colors" required disabled={isSubmitting} />
-              
-              {(selectedEntity || newShadowName) && (
-                <button type="button" onClick={() => { setSelectedEntity(null); setNewShadowName(''); setSearchQuery(''); }} className="absolute inset-y-0 right-0 pr-3 flex items-center text-white/40 hover:text-white transition-colors">
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-              {isSearching && <div className="absolute inset-y-0 right-0 pr-3 flex items-center"><Loader2 className="h-4 w-4 text-white/40 animate-spin" /></div>}
+            <div className="relative fm-person-select">
+              <input ref={personInput} id="debt-person" aria-label="Person" aria-expanded={isFocused && !selectedEntity && !newShadowName} aria-controls={isFocused ? 'debt-person-options' : undefined} aria-autocomplete="list" type="text" placeholder="Search people or contacts..." value={selectedEntity ? selectedEntity.name : (newShadowName || searchQuery)} onChange={(e) => { setSelectedEntity(null); setNewShadowName(''); setSearchQuery(e.target.value); setIsFocused(true) }} onFocus={() => setIsFocused(true)} onBlur={event => {if (!event.currentTarget.closest('.fm-field')?.contains(event.relatedTarget as Node | null)) setIsFocused(false)}} onKeyDown={event => {if(event.key === 'Enter' && isFocused && !selectedEntity && !newShadowName){event.preventDefault();const choice=(searchQuery ? searchResults : myContacts)[0];if(choice){setSelectedEntity(choice);setSearchQuery('');setIsFocused(false)}}}} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors" required disabled={isSubmitting} />
+              {(selectedEntity || newShadowName) ? <button type="button" aria-label="Clear person" onClick={() => { setSelectedEntity(null); setNewShadowName(''); setSearchQuery(''); personInput.current?.focus();setIsFocused(true) }} className="fm-person-select-end"><X size={16}/></button> : <span className="fm-person-select-end" aria-hidden="true">{isSearching ? <Loader2 size={16} className="animate-spin"/> : <ChevronDown size={16}/>}</span>}
             </div>
+            {isFocused && !selectedEntity && !newShadowName && <DropdownPanel anchor={personInput} onClose={() => setIsFocused(false)} id="debt-person-options" role="listbox" aria-label="People or contacts" onMouseDown={event => event.preventDefault()}>
+              {!searchQuery && <span className="rr-dropdown-group">Your contacts</span>}
+              {(searchQuery ? searchResults : myContacts).map(entity => <button key={`${entity.type}:${entity.id}`} type="button" role="option" aria-selected={false} className="rr-dropdown-option" onClick={() => { setSelectedEntity(entity);setSearchQuery('');setIsFocused(false) }}>{entity.name}<span className="fm-person-option-kind">{entity.type === 'contact' ? 'Contact' : 'Registered user'}</span></button>)}
+              {isSearching && <span className="rr-dropdown-group" role="status">Searching...</span>}
+              {searchQuery && !isSearching && !searchResults.some(r => r.name.toLowerCase() === searchQuery.toLowerCase()) && <button type="button" role="option" aria-selected={false} className="rr-dropdown-option" onClick={() => {setNewShadowName(searchQuery);setSearchQuery('');setSearchResults([]);setIsFocused(false)}}>Create contact: {searchQuery}<span className="fm-person-option-kind">Local tracking only</span></button>}
+              {!searchQuery && !myContacts.length && <span className="rr-dropdown-group">Type a name to find or add a person</span>}
+            </DropdownPanel>}
 
-            {isFocused && !searchQuery && !selectedEntity && !newShadowName && myContacts.length > 0 && (
-              <div className="absolute top-[105%] left-0 right-0 bg-slate-900 border border-white/10 rounded-xl overflow-hidden shadow-2xl z-50 animate-in fade-in max-h-60 overflow-y-auto">
-                <div className="px-4 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wider bg-black/40 border-b border-white/5">Your Contacts</div>
-                {myContacts.map(contact => (
-                  <button key={contact.id} type="button" onClick={() => { setSelectedEntity(contact); setIsFocused(false); }} className="w-full flex items-center px-4 py-3 hover:bg-white/10 transition-colors border-b border-white/5">
-                    <div className="bg-emerald-500/20 p-2 rounded-full mr-3"><Users className="w-4 h-4 text-emerald-400" /></div>
-                    <div className="text-left flex-1"><p className="text-sm font-medium text-white">{contact.name}</p><p className="text-xs text-emerald-400/70">{contact.subtitle}</p></div>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {searchQuery && !selectedEntity && !newShadowName && (
-              <div className="absolute top-[105%] left-0 right-0 bg-slate-900 border border-white/10 rounded-xl overflow-hidden shadow-2xl z-50 animate-in fade-in max-h-60 overflow-y-auto">
-                {searchResults.map(entity => (
-                  <button key={entity.id} type="button" onClick={() => { setSelectedEntity(entity); setSearchQuery(''); setIsFocused(false); }} className="w-full flex items-center px-4 py-3 hover:bg-white/10 transition-colors border-b border-white/5">
-                    <div className={`p-2 rounded-full mr-3 ${entity.type === 'contact' ? 'bg-emerald-500/20' : 'bg-indigo-500/20'}`}>
-                      {entity.type === 'contact' ? <Users className="w-4 h-4 text-emerald-400" /> : <User className="w-4 h-4 text-indigo-400" />}
-                    </div>
-                    <div className="text-left flex-1"><p className="text-sm font-medium text-white">{entity.name}</p><p className={`text-xs ${entity.type === 'contact' ? 'text-emerald-400/70' : 'text-indigo-400/70'}`}>{entity.subtitle}</p></div>
-                  </button>
-                ))}
-                {!searchResults.find(r => r.name.toLowerCase() === searchQuery.toLowerCase()) && (
-                  <button type="button" onClick={() => { setNewShadowName(searchQuery); setSearchQuery(''); setSearchResults([]); setIsFocused(false); }} className="w-full flex items-center px-4 py-3 hover:bg-white/10 transition-colors">
-                    <div className="bg-white/10 p-2 rounded-full mr-3"><UserPlus className="w-4 h-4 text-white/60" /></div>
-                    <div className="text-left flex-1"><p className="text-sm font-medium text-white">Create Shadow Contact</p><p className="text-xs text-white/50">"{searchQuery}" (Local tracking only)</p></div>
-                  </button>
-                )}
-              </div>
-            )}
           </div>
 
           <div className="flex flex-col space-y-1">
-            <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">For What?</label>
-            <input type="text" placeholder="e.g., iPhone 15, Dinner" value={description} onChange={(e) => setDescription(e.target.value)} className="w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white placeholder:text-white/20 outline-none focus:border-emerald-500/50 transition-colors" required disabled={isSubmitting} />
+            <label htmlFor="debt-description">For What?</label>
+            <input id="debt-description" type="text" placeholder="e.g., iPhone 15, Dinner" value={description} onChange={(e) => setDescription(e.target.value)} className="w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white placeholder:text-white/20 outline-none focus:border-emerald-500/50 focus:bg-black/40 transition-colors" required disabled={isSubmitting} />
           </div>
 
-          <div className="space-y-2 p-2.5 bg-white/5 border border-white/10 rounded-xl sm:p-4">
-            <div className="flex flex-col space-y-1">
-              <label className="text-xs font-semibold tracking-wide text-emerald-400 uppercase">
-                {type === 'lent' ? 'Paid From (Compulsory)' : 'Deposited To (Compulsory)'}
+          <div className="min-w-0 flex flex-col space-y-1" data-fm-motion="debt-account">
+              <label htmlFor="debt-account" className="text-xs font-semibold tracking-wide text-emerald-400 uppercase">
+                <ModalChangeText text={type === 'lent' ? 'Paid from' : 'Deposited to'}/>
               </label>
-              <div className="relative mt-1">
-                <Wallet className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                <select required value={selectedAccount} onChange={(e) => setSelectedAccount(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-emerald-500/50 appearance-none" disabled={isSubmitting}>
-                  <option value="" disabled className="font-bold text-slate-400">Select an account...</option>
-                  {accounts.map(acc => (
-                    <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name} (₹{acc.balance.toLocaleString('en-IN')})</option>
-                  ))}
-                </select>
-              </div>
-            </div>
+                <AppSelect id="debt-account" aria-label="Debt account" required value={selectedAccount} onChange={(e) => setSelectedAccount(e.target.value)} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none" disabled={isSubmitting}>
+                  <option value="">Choose an account</option>
+                  <optgroup label="Accounts">{accounts.map(acc => (
+                    <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name} ({formatINR(acc.balance)})</option>
+                  ))}</optgroup>
+                </AppSelect>
           </div>
 
-          <button type="submit" disabled={isSubmitting} className="w-full flex items-center justify-center py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-base hover:bg-emerald-400 transition-colors shadow-[0_0_20px_rgba(16,185,129,0.2)] disabled:opacity-50 sm:py-4 sm:text-lg">
+          </div></div><footer className="fm-footer">
+          <button type="submit" disabled={isSubmitting} className="w-full flex items-center justify-center py-3 rounded-xl bg-indigo-500 text-white font-bold text-base hover:bg-indigo-600 transition-all shadow-[0_0_15px_rgba(99,102,241,0.3)] disabled:opacity-50 sm:py-4 sm:text-lg">
             {isSubmitting ? <Loader2 className="w-6 h-6 animate-spin" /> : 'Log Handshake Transfer'}
-          </button>
+          </button></footer>
         </form>
-      </div>
-    </div>
+    </FinancialModal>
   )
 }

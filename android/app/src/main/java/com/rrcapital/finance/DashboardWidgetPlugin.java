@@ -26,16 +26,18 @@ public final class DashboardWidgetPlugin extends Plugin {
             context = context.getApplicationContext();
             SharedPreferences.Editor editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
             boolean signedIn = call.getBoolean("signedIn", false);
+            boolean privacyProtected = signedIn && Boolean.TRUE.equals(call.getBoolean("privacyProtected", false));
             editor.putBoolean("signed_in", signedIn);
-            if (signedIn) {
+            editor.putBoolean("privacy_protected", privacyProtected);
+            if (signedIn && !privacyProtected) {
                 editor.putString("net_worth", safeText(call.getString("netWorth"), "Not available", 48));
-                editor.putString("safe_leftover", safeText(call.getString("safeLeftover"), "Not available", 48));
+                editor.putString("available_balance", safeText(call.getString("availableBalance"), "Not available", 48));
                 editor.putString("net_flow_30_day", safeText(call.getString("netFlow30Day"), "Not available", 48));
                 editor.putString("next_due_name", safeText(call.getString("nextDueName"), "No upcoming due", 64));
                 editor.putString("next_due_date", safeText(call.getString("nextDueDate"), "", 32));
                 editor.putString("next_due_amount", safeText(call.getString("nextDueAmount"), "", 48));
             } else {
-                editor.remove("net_worth").remove("safe_leftover").remove("net_flow_30_day")
+                editor.remove("net_worth").remove("available_balance").remove("net_flow_30_day")
                     .remove("next_due_name").remove("next_due_date").remove("next_due_amount");
             }
             editor.putLong("updated_at", System.currentTimeMillis()).apply();

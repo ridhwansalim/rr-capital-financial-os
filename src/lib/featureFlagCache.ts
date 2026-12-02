@@ -11,6 +11,10 @@ export function createUserFeatureFlagCache<T extends UserFeatureFlags>(
   const requests = new Map<string, Promise<T | null>>()
 
   return {
+    peek(userId: string): T | null {
+      const cached = cache.get(userId)
+      return cached && cached.expiresAt > now() ? cached.flags : null
+    },
     async read(userId: string, force = false): Promise<T | null> {
       const cached = cache.get(userId)
       if (!force && cached && cached.expiresAt > now()) return cached.flags

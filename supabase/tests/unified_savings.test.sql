@@ -1,0 +1,28 @@
+SELECT no_plan();
+SELECT has_column('public','savings_vaults','target_date','Savings support deadlines');
+SELECT is((SELECT current_balance FROM public.savings_vaults WHERE legacy_goal_id='30000000-0000-4000-a000-000000001301'),0::numeric,'Planning contributions never become reserved funds');
+SELECT is((SELECT current_balance FROM public.savings_vaults WHERE id='50000000-0000-4000-a000-000000001301'),250::numeric,'Existing vault funds unchanged');
+SELECT is((SELECT count(*)::integer FROM public.transactions),1,'Migration creates no ledger transactions');
+SELECT is((SELECT count(*)::integer FROM public.savings_goals),2,'Original goals retained');
+SELECT is((SELECT count(*)::integer FROM public.savings_goal_contributions),3,'Original planning records retained');
+SELECT is((SELECT target_date FROM public.savings_vaults WHERE legacy_goal_id='30000000-0000-4000-a000-000000001301'),'2030-12-31'::date,'Deadline copied');
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-a000-000000001301',true);
+SELECT id AS imported_id FROM public.savings_vaults WHERE legacy_goal_id='30000000-0000-4000-a000-000000001301' \gset
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::integer FROM public.list_savings_planning_history(:'imported_id')),2,'Owner can read preserved history without optional flag');
+SELECT throws_ok(format('DELETE FROM public.savings_vaults WHERE id=%L',:'imported_id'),'55000','Savings with recorded planning history are retained.','Recorded history protects imported target deletion');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-a000-000000001302',true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*)::integer FROM public.list_savings_planning_history(:'imported_id')),0,'Other owner cannot read planning history');
+SELECT is((SELECT count(*)::integer FROM public.savings_vaults WHERE id=:'imported_id'),0,'Other owner cannot read imported target');
+RESET ROLE;
+SELECT ok(NOT has_function_privilege('anon','public.list_savings_planning_history(uuid)','EXECUTE'),'Anonymous cannot execute planning history');
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-a000-000000001301',true);
+SET LOCAL ROLE authenticated;
+SELECT public.adjust_savings_vault_balance(:'imported_id','10000000-0000-4000-a000-000000001301',50,'contribution','60000000-0000-4000-a000-000000001302');
+SELECT is((SELECT current_balance FROM public.savings_vaults WHERE id=:'imported_id'),50::numeric,'Only actual vault transfers fund the target');
+SELECT is((SELECT balance FROM public.account_balances WHERE id='10000000-0000-4000-a000-000000001301'),1000::numeric,'Bank balance remains unchanged');
+SELECT is((SELECT count(*)::integer FROM public.list_savings_planning_history(:'imported_id')),2,'Funding retains earlier planning history');
+RESET ROLE;
+SELECT * FROM finish();

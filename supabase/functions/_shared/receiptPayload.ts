@@ -26,7 +26,7 @@ function isBase64(value: string): boolean {
   return true
 }
 
-export type ReceiptPayload = { mimeType: string; imageBase64: string }
+export type ReceiptPayload = { mimeType: string; imageBase64: string; connectionId?: string }
 export type ReceiptPayloadResult =
   | { ok: true; value: ReceiptPayload }
   | { ok: false; status: 400 | 413 }
@@ -42,6 +42,7 @@ export async function readReceiptPayload(request: Request): Promise<ReceiptPaylo
   }
 
   const payload = value as Record<string, unknown>
+  if (payload.connectionId !== undefined && (typeof payload.connectionId !== 'string' || !/^[\da-f-]{36}$/i.test(payload.connectionId))) return { ok: false, status: 400 }
   if (typeof payload.mimeType !== "string" || !allowedMimeTypes.has(payload.mimeType) ||
       typeof payload.imageBase64 !== "string") {
     return { ok: false, status: 400 }
@@ -57,6 +58,6 @@ export async function readReceiptPayload(request: Request): Promise<ReceiptPaylo
 
   return {
     ok: true,
-    value: { mimeType: payload.mimeType, imageBase64: payload.imageBase64 },
+    value: { mimeType: payload.mimeType, imageBase64: payload.imageBase64, ...(payload.connectionId ? { connectionId: payload.connectionId as string } : {}) },
   }
 }

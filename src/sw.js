@@ -2,6 +2,25 @@ import { precacheAndRoute } from 'workbox-precaching'
 
 precacheAndRoute(self.__WB_MANIFEST)
 
+// Older APKs may already have a PWA worker controlling the localhost WebView
+// before the APK's native cache cleanup JavaScript can run. Migrate that one
+// legacy native origin immediately; keep the browser/PWA prompt flow intact.
+if (self.location.hostname === 'localhost') {
+  self.addEventListener('install', (event) => {
+    event.waitUntil(self.skipWaiting())
+  })
+
+  self.addEventListener('activate', (event) => {
+    event.waitUntil((async () => {
+      await self.clients.claim()
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      await Promise.all(windows
+        .filter(client => new URL(client.url).origin === self.location.origin)
+        .map(client => client.navigate(client.url).catch(() => undefined)))
+    })())
+  })
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
   

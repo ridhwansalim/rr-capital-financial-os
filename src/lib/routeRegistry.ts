@@ -1,7 +1,7 @@
 import {
   ArrowRightLeft, CalendarDays, ChartNoAxesCombined, CloudUpload, Calculator,
   HeartPulse, Landmark, LayoutDashboard, PiggyBank, Receipt, Settings, ShoppingBasket,
-  Users, Wallet, Bell, type LucideIcon,
+  Users, Wallet, Bell, Sparkles, type LucideIcon,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 
@@ -43,15 +43,18 @@ export const ROUTE_REGISTRY: RouteDefinition[] = [
   { path: '/chittis', title: 'Chittis', icon: Landmark, settingsGroup: SETTINGS_GROUPS[1], defaultPlacement: 'navbar', slots: ['Active Chittis, Monthly Outflow and Accumulated Equity', 'Active Chitti Passbooks and Auction Dividend Tracker', 'Installment Schedule and Prize/Security Status'] },
   { path: '/debts', title: 'Debts & IOUs', icon: Receipt, settingsGroup: SETTINGS_GROUPS[1], defaultPlacement: 'settings', slots: ['Monthly EMI Total, Receivables and Payables', 'Loan EMI Amortization and Payoff Schedule', 'Peer-to-Peer IOU and Split Settlement Queue'] },
   { path: '/accounts', title: 'Accounts', icon: Wallet, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', slots: ['Recorded Balance, Liquid Assets and Active Vault Count', 'Optional Account Health diagnostics (embedded in Accounts)', 'Account Vault Cards and Inter-Vault Transfer'] },
+  { path: '/vaults', title: 'Savings', icon: PiggyBank, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', slots: ['Owner-private masked savings vaults', 'Ledger-linked contributions and withdrawals', 'Spendable liquidity exclusions'] },
   { path: '/contacts', title: 'Contacts', icon: Users, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', slots: ['Contact and Profile Labels Directory', 'Counterparty Ledger Statement and Pending Split History'] },
   { path: '/offline', title: 'Offline queue', icon: CloudUpload, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', slots: ['Queued Mutations, Last Sync and Conflict Status', 'Pending Offline Transactions Outbox and Retry/Discard'] },
   { path: '/reports', title: 'Reports', icon: ChartNoAxesCombined, settingsGroup: SETTINGS_GROUPS[3], defaultPlacement: 'settings', slots: ['Date Range and Daily Drill-Down Filters (transfers excluded)', 'Income vs. Expense Breakdown Workbench', 'Category Burn and Contact Distribution'] },
+  { path: '/adviser', title: 'Financial Adviser', icon: Sparkles, settingsGroup: SETTINGS_GROUPS[3], defaultPlacement: 'settings', slots: ['AI financial advice and financial freedom planning', 'Purchase evaluation, alternatives and sourced research', 'User-selected AI model priority and fallback'] },
   { path: '/financial-health', title: 'Financial wellness', icon: HeartPulse, settingsGroup: SETTINGS_GROUPS[3], defaultPlacement: 'settings', optionalFeature: 'financial_health_score', slots: ['Wellness Score, Emergency Runway and Debt-to-Income', '6-Pillar Financial Health Scorecard and Advisory'] },
   { path: '/budgets', title: 'Budgets', icon: Wallet, settingsGroup: SETTINGS_GROUPS[3], defaultPlacement: 'settings', optionalFeature: 'budgets', slots: ['Monthly Envelope Cap, Utilized Burn and Remaining Buffer', 'Category Budget Envelopes and Threshold Progress'] },
-  { path: '/savings-goals', title: 'Savings goals', icon: PiggyBank, settingsGroup: SETTINGS_GROUPS[3], defaultPlacement: 'settings', optionalFeature: 'savings_goals', slots: ['Active Sinking Funds, Total Saved and Monthly Auto-Earmark', 'Target Milestones and Projected Completion Dates'] },
+  { path: '/savings-goals', title: 'Savings', icon: PiggyBank, settingsGroup: SETTINGS_GROUPS[3], defaultPlacement: 'settings', utility: true, slots: [] },
   { path: '/calculators', title: 'Calculators', icon: Calculator, settingsGroup: SETTINGS_GROUPS[4], defaultPlacement: 'settings', optionalFeature: 'calculators', slots: ['Chitti Auction Bid and Loan EMI Arbitrage Simulator', 'Prepayment and Compounding Schedule Output'] },
   { path: '/shopping-lists', title: 'Shopping lists', icon: ShoppingBasket, settingsGroup: SETTINGS_GROUPS[4], defaultPlacement: 'settings', optionalFeature: 'shopping_lists', slots: ['Pre-Purchase Checklists and Estimated Cart Total', 'Safe-Leftover Impact and Convert-to-Ledger Preview'] },
   { path: '/notifications', title: 'Notifications', icon: Bell, settingsGroup: SETTINGS_GROUPS[0], defaultPlacement: 'settings', utility: true, slots: ['Pending approvals and confirmations', 'Actionable operational alerts'] },
+  { path: '/vaults/:id', title: 'Vault details', icon: PiggyBank, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', utility: true, slots: [] },
   { path: '/accounts/:id', title: 'Account details', icon: Wallet, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', utility: true, slots: [] },
   { path: '/customers/:id', title: 'Customer profile', icon: Users, settingsGroup: SETTINGS_GROUPS[2], defaultPlacement: 'settings', utility: true, slots: [] },
   { path: '/settings', title: 'Settings', icon: Settings, settingsGroup: SETTINGS_GROUPS[0], defaultPlacement: 'navbar', slots: [] },
@@ -73,9 +76,11 @@ export const ROUTE_COMPONENT_LOADERS: Record<string, () => Promise<{ default: Co
   '/chittis': () => import('../screens/Chittis'),
   '/debts': () => import('../screens/Debts'),
   '/accounts': () => import('../screens/Accounts'),
+  '/vaults': () => import('../screens/SavingsVaults'),
   '/contacts': () => import('../screens/Contacts'),
   '/offline': () => import('../screens/OfflineQueue'),
   '/reports': () => import('../screens/Reports'),
+  '/adviser': () => import('../screens/FinancialAdviser'),
   '/financial-health': () => import('../screens/FinancialHealthScore'),
   '/budgets': () => import('../screens/Budgets'),
   '/savings-goals': () => import('../screens/SavingsGoals'),
@@ -84,11 +89,15 @@ export const ROUTE_COMPONENT_LOADERS: Record<string, () => Promise<{ default: Co
   '/settings': () => import('../screens/Settings'),
   '/notifications': () => import('../screens/Notifications'),
   '/accounts/:id': () => import('../screens/AccountDetail'),
+  '/vaults/:id': () => import('../screens/VaultDetail'),
   '/customers/:id': () => import('../screens/Customer360'),
 }
 
 export function findRoute(path: string) {
-  return ROUTE_REGISTRY.find(route => route.path === path)
+  return ROUTE_REGISTRY.find(route => route.path === path) || ROUTE_REGISTRY.find(route => {
+    const parts=route.path.split('/'), actual=path.replace(/\/$/,'').split('/')
+    return route.path.includes(':') && parts.length===actual.length && parts.every((part,index)=>part.startsWith(':')?Boolean(actual[index]):part===actual[index])
+  })
 }
 
 export function getDefaultPlacement(route: RouteDefinition, isMobile: boolean) {

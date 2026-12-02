@@ -1,0 +1,16 @@
+.vault-summary-card {position:relative;min-width:0;}
+.vault-card-link::after {content:"";position:absolute;inset:0;border-radius:inherit;z-index:0;}
+.vault-summary-card button,.vault-summary-card .vault-balance-value {position:relative;z-index:1;}
+.vault-summary-card:has(.vault-card-link:focus-visible) {outline:2px solid var(--brand-primary);outline-offset:3px;}
+.vault-detail-page .surface-panel {backdrop-filter:blur(16px);}
+.vault-action-primary {background:var(--brand-primary);color:var(--on-brand,#fff);}
+.vault-private-number {font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.vault-history-controls label {min-width:0;font-size:11px;font-weight:600;color:var(--muted);}
+.vault-history-controls input,.vault-history-controls select {display:block;width:100%;min-width:0;min-height:44px;margin-top:5px;padding:9px;border:1px solid var(--line);border-radius:12px;background:var(--surface-soft);color:var(--ink);font:inherit;font-size:12px;}
+.vault-history-controls input[type=date] {text-align:center;}
+.vault-history-controls input::-webkit-date-and-time-value {text-align:center;}
+.vault-history-list {max-height:560px;overflow-y:auto;overscroll-behavior-y:auto;scrollbar-width:none;-ms-overflow-style:none;}
+.vault-history-list::-webkit-scrollbar {display:none;width:0;height:0;}
+.vault-history-row {display:flex;align-items:center;gap:12px;}
+.vault-history-amount {max-width:45%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;}
+@media(max-width:380px){.vault-history-row{gap:8px;}.vault-history-amount{font-size:12px;}.vault-detail-page .vault-balance-value{flex-wrap:wrap;}}

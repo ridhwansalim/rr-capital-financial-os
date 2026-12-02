@@ -1,7 +1,13 @@
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react'
+import AppSelect from '../components/ui/AppSelect'
+import DateInput from '../components/ui/DateInput'
+import FinancialModal from '../components/ui/FinancialModal'
+import AnimatedNumber from '../components/motion/AnimatedNumber'
+import AnimatedSvgNumber from '../components/motion/AnimatedSvgNumber'
+import { useCallback, useState, type FormEvent } from 'react'
 import { Copy, Download, FileSpreadsheet, FileText, Loader2, Share2 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
+import { usePageSnapshot } from '../lib/pageData'
 import { formatIndiaDate, formatIndiaDateInputValue, indiaDateExclusiveEndToIso, indiaDateInputToIso, indiaDateStartToIso, toIndiaDateInputValue } from '../lib/financeDate'
 import { parseReportFocus } from '../lib/reportNavigation'
 import { safeBackendErrorMessage } from '../lib/safeErrorMessages'
@@ -9,7 +15,7 @@ import PageHeader from '../components/PageHeader'
 import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from '../components/ui/liquidGlassSwitcherItem'
 
-type Tx = { id: string; amount: number; fee_amount: number; description: string | null; created_at: string; from_account_id: string | null; to_account_id: string | null; category_id: string | null }
+type Tx = { id: string; amount: number; fee_amount: number; description: string | null; created_at: string; from_account_id: string | null; to_account_id: string | null; category_id: string | null; savings_vault_movement_id: string | null }
 type Category = { id: string; name: string; color: string }
 type ReportTx = Tx & { category: string; color: string; kind: 'income' | 'expense' | 'transfer'; running: number }
 type EntryView = 'expenses' | 'income' | 'all'
@@ -22,7 +28,7 @@ function Donut({ data, total, selectedCategory, onSelect }: { data: { id: string
     const part = total > 0 ? item.amount / total : 0
     return <g key={item.id} role="button" tabIndex={0} aria-label={`Show expense entries for ${item.name}`} aria-pressed={selectedCategory === item.id} onClick={() => onSelect(item.id)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(item.id) } }} className="cursor-pointer focus-visible:outline-none"><circle cx="60" cy="60" r="42" fill="none" stroke={item.color} strokeWidth={selectedCategory === item.id ? 20 : 16} strokeDasharray={`${part * 264} ${264 - part * 264}`} strokeDashoffset={-offset} transform="rotate(-90 60 60)" className="transition-all hover:opacity-75 focus-visible:opacity-75" /></g>
   })
-  return <svg viewBox="0 0 120 120" className="w-40 h-40 shrink-0" role="group" aria-label="Expense categories; select a segment to filter entries"><circle cx="60" cy="60" r="42" fill="none" stroke="currentColor" className="text-white/10" strokeWidth="16" />{parts}<text x="60" y="57" textAnchor="middle" className="fill-slate-100 text-[9px]">Expenses</text><text x="60" y="71" textAnchor="middle" className="fill-slate-300 text-[7px]">{money(total)}</text></svg>
+  return <svg viewBox="0 0 120 120" className="w-40 h-40 shrink-0" role="group" aria-label="Expense categories; select a segment to filter entries"><circle cx="60" cy="60" r="42" fill="none" stroke="currentColor" className="text-white/10" strokeWidth="16" />{parts}<text x="60" y="57" textAnchor="middle" className="fill-slate-100 text-[9px]">Expenses</text><text x="60" y="71" textAnchor="middle" className="fill-slate-300 text-[7px]"><AnimatedSvgNumber value={total} format={money} /></text></svg>
 }
 
 async function exportFile(file: File) {
@@ -46,16 +52,10 @@ export default function Reports() {
   const to = focus.to
   const entryFilter: EntryView = focus.kind === 'income' ? 'income' : focus.kind === 'all' ? 'all' : 'expenses'
   const categoryFilter = focus.category
-  const [transactions, setTransactions] = useState<ReportTx[]>([])
-  const [categories, setCategories] = useState<Category[]>([])
   const rangeKey = `${from}:${to}`
-  const [loadedRange, setLoadedRange] = useState('')
-  const loading = loadedRange !== rangeKey
-  const [error, setError] = useState('')
+  const [actionError, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<ReportTx | null>(null)
-  const [refreshVersion, setRefreshVersion] = useState(0)
-  const requestVersion = useRef(0)
   const updateReportFocus = (patch: { from?: string; to?: string; entryFilter?: EntryView; category?: string }) => {
     const nextFrom = patch.from ?? from
     const nextTo = patch.to ?? to
@@ -69,48 +69,38 @@ export default function Reports() {
     setSearchParams(next, { replace: true })
   }
 
-  const load = useEffectEvent(async () => {
-    const request = ++requestVersion.current
-    try {
+  const loadData=useCallback(async(signal:AbortSignal)=>{
       const [{ data: categoryRows, error: categoryError }, { data: first, error: firstError }] = await Promise.all([
-        supabase.from('transaction_categories').select('id, name, color').order('name'),
-        supabase.from('transactions').select('id, amount, fee_amount, description, created_at, from_account_id, to_account_id, category_id').eq('status', 'COMPLETED').gte('created_at', indiaDateStartToIso(from)).lt('created_at', indiaDateExclusiveEndToIso(to)).order('created_at', { ascending: true }).order('id', { ascending: true }).range(0, 999),
+        supabase.from('transaction_categories').select('id, name, color').order('name').abortSignal(signal),
+        supabase.from('transactions').select('id, amount, fee_amount, description, created_at, from_account_id, to_account_id, category_id, savings_vault_movement_id').eq('status', 'COMPLETED').gte('created_at', indiaDateStartToIso(from)).lt('created_at', indiaDateExclusiveEndToIso(to)).order('created_at', { ascending: true }).order('id', { ascending: true }).range(0, 999).abortSignal(signal),
       ])
-      if (request !== requestVersion.current) return
       if (categoryError) throw categoryError
       if (firstError) throw firstError
       const raw: Tx[] = [...(first || [])] as Tx[]
       for (let start = 1000; (first || []).length === 1000; start += 1000) {
-        const { data, error: pageError } = await supabase.from('transactions').select('id, amount, fee_amount, description, created_at, from_account_id, to_account_id, category_id').eq('status', 'COMPLETED').gte('created_at', indiaDateStartToIso(from)).lt('created_at', indiaDateExclusiveEndToIso(to)).order('created_at', { ascending: true }).order('id', { ascending: true }).range(start, start + 999)
-        if (request !== requestVersion.current) return
-        if (pageError) throw pageError
+        const { data, error: pageError } = await supabase.from('transactions').select('id, amount, fee_amount, description, created_at, from_account_id, to_account_id, category_id, savings_vault_movement_id').eq('status', 'COMPLETED').gte('created_at', indiaDateStartToIso(from)).lt('created_at', indiaDateExclusiveEndToIso(to)).order('created_at', { ascending: true }).order('id', { ascending: true }).range(start, start + 999).abortSignal(signal)
+          if (pageError) throw pageError
         raw.push(...(data || []) as Tx[])
         if ((data || []).length < 1000) break
       }
       const cats = (categoryRows || []) as Category[]
-      setCategories(cats)
       const catMap = new Map(cats.map(category => [category.id, category]))
       let running = 0
-      setTransactions(raw.map(tx => {
-        const kind = !tx.from_account_id ? 'income' : !tx.to_account_id ? 'expense' : 'transfer'
+      const transactions=raw.map(tx => {
+        const kind = tx.savings_vault_movement_id ? 'transfer' : !tx.from_account_id ? 'income' : !tx.to_account_id ? 'expense' : 'transfer'
         if (kind === 'income') running += Number(tx.amount)
         if (kind === 'expense') running -= Number(tx.amount) + Number(tx.fee_amount || 0)
         if (kind === 'transfer') running -= Number(tx.fee_amount || 0)
         const category = tx.category_id ? catMap.get(tx.category_id) : undefined
         return { ...tx, amount: Number(tx.amount), fee_amount: Number(tx.fee_amount || 0), kind, category: category?.name || 'Uncategorized', color: category?.color || '#64748b', running }
-      }))
-      setError('')
-    } catch {
-      if (request !== requestVersion.current) return
-      console.error('Could not load report data')
-      setError('Reports could not be loaded. Please check your connection and try again.')
-    } finally { if (request === requestVersion.current) setLoadedRange(rangeKey) }
-  })
-
-  useEffect(() => {
-    void load()
-    return () => { requestVersion.current += 1 }
-  }, [rangeKey, refreshVersion])
+      }) as ReportTx[]
+      return {transactions,categories:cats}
+  },[from,to])
+  const snapshot=usePageSnapshot(`reports:${rangeKey}`,loadData)
+  const error=actionError || snapshot.error || ''
+  const transactions=snapshot.data?.transactions || [],categories=snapshot.data?.categories || [],loading=snapshot.isLoading
+  const setRefreshVersion=()=>{void snapshot.refresh()}
+  const setTransactions=(update:(current:ReportTx[])=>ReportTx[])=>snapshot.mutate(current=>({...current,transactions:update(current.transactions)}))
 
   const expenses = transactions.filter(tx => tx.kind === 'expense' || (tx.kind === 'transfer' && tx.fee_amount > 0))
   const visibleEntries = transactions.filter(tx => {
@@ -154,7 +144,7 @@ export default function Reports() {
     if (!reason?.trim()) return
     const { error: voidError } = await supabase.rpc('void_ledger_transaction', { p_transaction_id: tx.id, p_reason: reason.trim() })
     if (voidError) setError(safeBackendErrorMessage(voidError, 'This entry could not be voided. It may already be linked to another financial workflow.'))
-    else setRefreshVersion(version => version + 1)
+    else setRefreshVersion()
   }
 
   const duplicateEntry = (tx: ReportTx) => {
@@ -211,20 +201,20 @@ export default function Reports() {
     <PageHeader eyebrow="Analysis" title="Reports" description="Review cash flow and export your selected period." action={visibleEntries.length > 0 && <button type="button" onClick={() => duplicateEntry(visibleEntries[visibleEntries.length - 1])} className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-3 text-xs font-semibold hover:bg-white/10 sm:w-auto sm:py-2"><Copy className="h-4 w-4" />Repeat latest</button>} />
     <section className="rounded-3xl border border-white/10 bg-white/5 p-4 sm:p-5 space-y-4">
       <div className="flex justify-center"><LiquidGlassSwitcher activeKey={(() => { const end = toIndiaDateInputValue(); const [year, month, day] = end.split('-').map(Number); const match = ([['7 days',7],['30 days',30],['This month','month'],['This year','year']] as const).find(([, value]) => { const start = value === 'month' ? `${end.slice(0,7)}-01` : value === 'year' ? `${year}-01-01` : new Date(Date.UTC(year, month-1, day-value+1)).toISOString().slice(0,10); return from === start && to === end }); return String(match?.[1] ?? '') })()} label="Report date ranges" className="flex-wrap justify-center">{[['7 days', 7], ['30 days', 30], ['This month', 'month'], ['This year', 'year']].map(([label, value]) => { const end = toIndiaDateInputValue(); const [year, month, day] = end.split('-').map(Number); const start = value === 'month' ? `${end.slice(0,7)}-01` : value === 'year' ? `${year}-01-01` : new Date(Date.UTC(year, month-1, day-(value as number)+1)).toISOString().slice(0,10); const active = from === start && to === end; return <button type="button" key={label} {...liquidGlassItemProps(String(value), active)} aria-pressed={active} onClick={() => setRange(value as number | 'month' | 'year')}>{label}</button> })}</LiquidGlassSwitcher></div>
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 items-end"><label className="text-xs text-slate-400">From<input type="date" value={from} max={to} onChange={e => updateReportFocus({ from: e.target.value })} className="mt-1 block w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-2 text-white" /></label><span className="hidden sm:block text-slate-500 pb-2">through</span><label className="text-xs text-slate-400">To<input type="date" value={to} min={from} max={toIndiaDateInputValue()} onChange={e => updateReportFocus({ to: e.target.value })} className="mt-1 block w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-2 text-white" /></label></div>
+      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 items-end"><label className="text-xs text-slate-400">From<DateInput type="date" value={from} max={to} onChange={e => updateReportFocus({ from: e.target.value })} className="mt-1 block w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-2 text-white" /></label><span className="hidden sm:block text-slate-500 pb-2">through</span><label className="text-xs text-slate-400">To<DateInput type="date" value={to} min={from} max={toIndiaDateInputValue()} onChange={e => updateReportFocus({ to: e.target.value })} className="mt-1 block w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-2 text-white" /></label></div>
       <div className="flex flex-wrap gap-2">{(['csv', 'xlsx', 'pdf'] as const).map(kind => <button disabled={busy || loading} key={kind} onClick={() => void runExport(kind)} className="inline-flex items-center gap-2 rounded-xl bg-indigo-500/15 border border-indigo-400/20 px-3 py-2 text-sm text-indigo-200 disabled:opacity-40">{kind === 'csv' ? <Download className="w-4 h-4" /> : kind === 'xlsx' ? <FileSpreadsheet className="w-4 h-4" /> : <FileText className="w-4 h-4" />}{kind.toUpperCase()}<Share2 className="w-3 h-3 opacity-60" /></button>)}</div>
     </section>
     {error && <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</p>}
     {loading ? <div className="grid place-items-center py-20"><Loader2 className="animate-spin text-indigo-300" /></div> : <>
       <section className="space-y-2"><p className="text-xs text-slate-500">Period totals for all entries · the selected filters below only narrow the entry list and exports.</p><div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><Metric title="Income" amount={income} color="text-emerald-300" /><Metric title="Expenses incl. fees" amount={expenseTotal} color="text-rose-300" /><Metric title="Net cash flow" amount={income - expenseTotal} color={income >= expenseTotal ? 'text-emerald-300' : 'text-rose-300'} /></div></section>
       <section className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <div className="surface-panel rounded-3xl p-5"><h2 className="font-semibold">Expenses by category</h2><p className="text-xs text-slate-500 mt-1">Select a chart segment or category to filter the entry list.</p><div className="mt-3 flex flex-col sm:flex-row items-center gap-4"><Donut data={grouped} total={expenseTotal} selectedCategory={categoryFilter} onSelect={id => updateReportFocus({ category: categoryFilter === id ? undefined : id, entryFilter: 'expenses' })} /><div className="flex-1 w-full space-y-2">{grouped.length ? grouped.map(item => <button type="button" key={item.id} aria-pressed={categoryFilter === item.id} onClick={() => updateReportFocus({ category: categoryFilter === item.id ? undefined : item.id, entryFilter: 'expenses' })} className={`w-full flex justify-between items-center gap-3 text-sm rounded-lg px-2 py-1.5 text-left ${categoryFilter === item.id ? 'bg-white/10' : 'hover:bg-white/5'}`}><span className="flex items-center gap-2 min-w-0"><i className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} /> <span className="truncate">{item.name}</span></span><span>{money(item.amount)}</span></button>) : <p className="text-sm text-slate-500">No expenses in this date range.</p>}</div></div></div>
+        <div className="surface-panel rounded-3xl p-5"><h2 className="font-semibold">Expenses by category</h2><p className="text-xs text-slate-500 mt-1">Select a chart segment or category to filter the entry list.</p><div className="mt-3 flex flex-col sm:flex-row items-center gap-4"><Donut data={grouped} total={expenseTotal} selectedCategory={categoryFilter} onSelect={id => updateReportFocus({ category: categoryFilter === id ? undefined : id, entryFilter: 'expenses' })} /><div className="flex-1 w-full space-y-2">{grouped.length ? grouped.map(item => <button type="button" key={item.id} aria-pressed={categoryFilter === item.id} onClick={() => updateReportFocus({ category: categoryFilter === item.id ? undefined : item.id, entryFilter: 'expenses' })} className={`w-full flex justify-between items-center gap-3 text-sm rounded-lg px-2 py-1.5 text-left ${categoryFilter === item.id ? 'bg-white/10' : 'hover:bg-white/5'}`}><span className="flex items-center gap-2 min-w-0"><i className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} /> <span className="truncate">{item.name}</span></span><span>{<AnimatedNumber value={Number(item.amount)} format={(_motionAmount) => money(_motionAmount)} />}</span></button>) : <p className="text-sm text-slate-500">No expenses in this date range.</p>}</div></div></div>
         <div className="surface-panel rounded-3xl p-5"><h2 className="font-semibold">Running cash flow</h2><p className="text-xs text-slate-500 mt-1">Income minus expenses; transfers are excluded.</p><RunningChart rows={transactions} /></div>
       </section>
-      <section className="rounded-3xl border border-white/10 bg-white/5 overflow-hidden"><div className="p-5 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3"><div><h2 className="font-semibold">{entryFilter === 'expenses' ? 'Expense list' : entryFilter === 'income' ? 'Income list' : 'All transactions'}</h2><p className="text-xs text-slate-500 mt-1">Showing {visibleEntries.length} entries for this date range{categoryFilter ? ` · ${categoryFilter === 'uncategorized' ? 'Uncategorized' : categories.find(category => category.id === categoryFilter)?.name || 'Selected category'}` : ''} · debt/EMI-linked entries must be changed in their original workflow</p></div><div className="flex flex-wrap items-center gap-2"><LiquidGlassSwitcher activeKey={entryFilter === 'expenses' ? 'expense' : entryFilter} label="Expense list filters">{[['expense','Expenses'],['income','Income'],['all','All']].map(([key,label]) => { const active = (entryFilter === 'expenses' ? 'expense' : entryFilter) === key && (key !== 'all' || !categoryFilter); return <button type="button" key={key} {...liquidGlassItemProps(key, active)} aria-pressed={active} onClick={() => updateReportFocus({ entryFilter: key === 'expense' ? 'expenses' : key as EntryView, ...(key === 'all' ? { category: undefined } : {}) })}>{label}</button> })}</LiquidGlassSwitcher>{categoryFilter && <button onClick={() => updateReportFocus({ category: undefined, entryFilter: 'all' })} className="rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-300">Clear filters</button>}</div></div><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-xs text-slate-500 border-y border-white/10"><tr>{['Date', 'Description', 'Category', 'Amount', 'Period running', 'Actions'].map(h => <th key={h} className="text-left font-medium p-3">{h}</th>)}</tr></thead><tbody>{visibleEntries.map(tx => <tr key={tx.id} className="border-b border-white/5"><td className="p-3 whitespace-nowrap">{formatIndiaDate(tx.created_at)}</td><td className="p-3 min-w-48"><span className="capitalize text-slate-500 text-xs">{tx.kind}</span><br />{tx.description || (tx.kind === 'transfer' ? 'Transfer' : tx.kind)}</td><td className="p-3"><select aria-label={`Category for ${tx.description || tx.kind}`} value={tx.category_id || ''} onChange={e => void assignCategory(tx, e.target.value)} className="max-w-40 rounded-lg bg-slate-900 border border-white/10 px-2 py-1"><option value="">Uncategorized</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></td><td className={`p-3 whitespace-nowrap ${tx.kind === 'income' ? 'text-emerald-300' : tx.kind === 'expense' ? 'text-rose-300' : 'text-slate-300'}`}>{tx.kind === 'expense' ? '-' : tx.kind === 'income' ? '+' : ''}{money(tx.amount)}{tx.fee_amount > 0 && <span className="block text-[10px] text-slate-500">+ {money(tx.fee_amount)} fee</span>}</td><td className="p-3 whitespace-nowrap">{money(tx.running)}</td><td className="p-3"><div className="flex gap-2"><button onClick={() => setEditing(tx)} className="rounded-lg px-2.5 py-1.5 border border-white/10 text-xs hover:bg-white/10">Edit</button><button onClick={() => void voidEntry(tx)} className="rounded-lg px-2.5 py-1.5 border border-rose-400/20 text-xs text-rose-300 hover:bg-rose-500/10">Void</button></div></td></tr>)}</tbody></table></div>{!visibleEntries.length && <div className="text-center py-12 text-slate-500">No matching entries in this date range.</div>}</section>
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4"><h2 className="font-semibold text-sm">Manage categories</h2><CategoryManager categories={categories} onSaved={() => setRefreshVersion(version => version + 1)} /></section>
+      <section className="rounded-3xl border border-white/10 bg-white/5 overflow-hidden"><div className="p-5 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3"><div><h2 className="font-semibold">{entryFilter === 'expenses' ? 'Expense list' : entryFilter === 'income' ? 'Income list' : 'All transactions'}</h2><p className="text-xs text-slate-500 mt-1">Showing {visibleEntries.length} entries for this date range{categoryFilter ? ` · ${categoryFilter === 'uncategorized' ? 'Uncategorized' : categories.find(category => category.id === categoryFilter)?.name || 'Selected category'}` : ''} · debt/EMI-linked entries must be changed in their original workflow</p></div><div className="flex flex-wrap items-center gap-2"><LiquidGlassSwitcher activeKey={entryFilter === 'expenses' ? 'expense' : entryFilter} label="Expense list filters">{[['expense','Expenses'],['income','Income'],['all','All']].map(([key,label]) => { const active = (entryFilter === 'expenses' ? 'expense' : entryFilter) === key && (key !== 'all' || !categoryFilter); return <button type="button" key={key} {...liquidGlassItemProps(key, active)} aria-pressed={active} onClick={() => updateReportFocus({ entryFilter: key === 'expense' ? 'expenses' : key as EntryView, ...(key === 'all' ? { category: undefined } : {}) })}>{label}</button> })}</LiquidGlassSwitcher>{categoryFilter && <button onClick={() => updateReportFocus({ category: undefined, entryFilter: 'all' })} className="rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-300">Clear filters</button>}</div></div><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-xs text-slate-500 border-y border-white/10"><tr>{['Date', 'Description', 'Category', 'Amount', 'Period running', 'Actions'].map(h => <th key={h} className="text-left font-medium p-3">{h}</th>)}</tr></thead><tbody>{visibleEntries.map(tx => <tr key={tx.id} className="border-b border-white/5"><td className="p-3 whitespace-nowrap">{formatIndiaDate(tx.created_at)}</td><td className="p-3 min-w-48"><span className="capitalize text-slate-500 text-xs">{tx.kind}</span><br />{tx.description || (tx.kind === 'transfer' ? 'Transfer' : tx.kind)}</td><td className="p-3"><AppSelect aria-label={`Category for ${tx.description || tx.kind}`} value={tx.category_id || ''} onChange={e => void assignCategory(tx, e.target.value)} className="max-w-40 rounded-lg bg-slate-900 border border-white/10 px-2 py-1"><option value="">Uncategorized</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</AppSelect></td><td className={`p-3 whitespace-nowrap ${tx.kind === 'income' ? 'text-emerald-300' : tx.kind === 'expense' ? 'text-rose-300' : 'text-slate-300'}`}>{tx.kind === 'expense' ? '-' : tx.kind === 'income' ? '+' : ''}{<AnimatedNumber value={Number(tx.amount)} format={(_motionAmount) => money(_motionAmount)} />}{tx.fee_amount > 0 && <span className="block text-[10px] text-slate-500">+ {<AnimatedNumber value={Number(tx.fee_amount)} format={(_motionAmount) => money(_motionAmount)} />} fee</span>}</td><td className="p-3 whitespace-nowrap">{<AnimatedNumber value={Number(tx.running)} format={(_motionAmount) => money(_motionAmount)} />}</td><td className="p-3"><div className="flex gap-2"><button onClick={() => setEditing(tx)} className="rounded-lg px-2.5 py-1.5 border border-white/10 text-xs hover:bg-white/10">Edit</button><button onClick={() => void voidEntry(tx)} className="rounded-lg px-2.5 py-1.5 border border-rose-400/20 text-xs text-rose-300 hover:bg-rose-500/10">Void</button></div></td></tr>)}</tbody></table></div>{!visibleEntries.length && <div className="text-center py-12 text-slate-500">No matching entries in this date range.</div>}</section>
+      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4"><h2 className="font-semibold text-sm">Manage categories</h2><CategoryManager categories={categories} onSaved={() => setRefreshVersion()} /></section>
     </>}
-    {editing && <CorrectionDialog transaction={editing} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); setRefreshVersion(version => version + 1) }} />}
+    {editing && <CorrectionDialog transaction={editing} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); setRefreshVersion() }} />}
   </div>
 }
 
@@ -249,7 +239,7 @@ async function makeXlsx(rows: Record<string, string | number>[]) {
   return zipSync(files, { level: 6 })
 }
 
-function Metric({ title, amount, color }: { title: string; amount: number; color: string }) { return <div className="surface-panel rounded-2xl p-4"><p className="text-xs text-slate-400">{title}</p><p className={`mt-1 text-xl font-bold break-all ${color}`}>{money(amount)}</p></div> }
+function Metric({ title, amount, color }: { title: string; amount: number; color: string }) { return <div className="surface-panel rounded-2xl p-4"><p className="text-xs text-slate-400">{title}</p><p className={`mt-1 text-xl font-bold break-all ${color}`}>{<AnimatedNumber value={Number(amount)} format={(_motionAmount) => money(_motionAmount)} />}</p></div> }
 function RunningChart({ rows }: { rows: ReportTx[] }) {
   const relevant = rows.filter(row => row.kind !== 'transfer')
   if (!relevant.length) return <div className="grid place-items-center h-48 text-sm text-slate-500">No cash flow in this date range.</div>
@@ -283,5 +273,13 @@ function CorrectionDialog({ transaction, onCancel, onSaved }: { transaction: Rep
     if (correctionError) { setError(safeBackendErrorMessage(correctionError, 'This entry could not be corrected. It may already be linked to another financial workflow or the correction would violate balance rules.')); setSaving(false); return }
     onSaved()
   }
-  return <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm grid place-items-center p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onCancel() }}><form onSubmit={save} className="w-full max-w-lg rounded-3xl border border-white/10 bg-slate-950 p-5 shadow-2xl space-y-4" role="dialog" aria-modal="true" aria-labelledby="correct-entry-title"><div><p className="text-xs uppercase tracking-widest text-indigo-300">Audit-safe correction</p><h2 id="correct-entry-title" className="text-xl font-bold mt-1">Edit entry</h2><p className="text-xs text-slate-400 mt-1">The old row is preserved as voided and a corrected entry is posted.</p></div><label className="block text-sm text-slate-300">Description<input autoFocus maxLength={500} value={description} onChange={event => setDescription(event.target.value)} className="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2" /></label><div className="grid grid-cols-2 gap-3"><label className="block text-sm text-slate-300">Amount<input type="number" min="0.01" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} className="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2" /></label><label className="block text-sm text-slate-300">Occurrence date<input type="date" required value={date} onChange={event => setDate(event.target.value)} className="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2" /></label></div><label className="block text-sm text-slate-300">Correction reason<input required maxLength={200} value={reason} onChange={event => setReason(event.target.value)} className="mt-1 w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2" /></label>{error && <p role="alert" className="text-sm text-rose-300">{error}</p>}<div className="flex justify-end gap-2"><button type="button" onClick={onCancel} className="rounded-xl border border-white/10 px-4 py-2 text-sm">Cancel</button><button disabled={saving} className="rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold disabled:opacity-50">{saving ? 'Saving…' : 'Save correction'}</button></div></form></div>
+  return <FinancialModal title="Edit entry" eyebrow="Audit-safe correction" description="The old entry is preserved as voided; a corrected entry is posted." onClose={onCancel} busy={saving}>
+    <form onSubmit={save} className="fm-form"><div className="fm-body"><div className="fm-grid">
+      <label className="fm-field fm-wide">Description<input maxLength={500} value={description} onChange={event => setDescription(event.target.value)} /></label>
+      <label className="fm-field">Amount<input type="number" min="0.01" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} /></label>
+      <label className="fm-field">Occurrence date<DateInput type="date" required value={date} onChange={event => setDate(event.target.value)} /></label>
+      <label className="fm-field fm-wide">Correction reason<input required maxLength={200} value={reason} onChange={event => setReason(event.target.value)} /></label>
+    </div>{error && <p role="alert" className="text-sm text-rose-300">{error}</p>}</div>
+    <footer className="fm-footer"><button type="button" onClick={onCancel} disabled={saving}>Cancel</button><button type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save correction'}</button></footer></form>
+  </FinancialModal>
 }

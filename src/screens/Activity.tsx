@@ -1,3 +1,5 @@
+import AppSelect from '../components/ui/AppSelect'
+import AnimatedNumber from '../components/motion/AnimatedNumber'
 import { useEffect, useState } from "react"
 import { supabase } from "@/lib/supabase"
 import { safeCaughtErrorMessage } from "@/lib/safeErrorMessages"
@@ -122,7 +124,7 @@ export default function Activity() {
                       </div>
                       <h3 className="font-bold text-slate-900">{txn.description}</h3>
                     </div>
-                    <span className="text-lg font-extrabold text-emerald-600">+₹{txn.amount.toFixed(2)}</span>
+                    <span className="text-lg font-extrabold text-emerald-600">+₹{<AnimatedNumber value={Number(txn.amount)} format={(_motionAmount) => _motionAmount.toFixed(2)} />}</span>
                   </div>
 
                   {!isAccepting ? (
@@ -146,14 +148,14 @@ export default function Activity() {
                         <Landmark className="w-4 h-4" /> Deposit into which account?
                       </p>
                       
-                      <select 
+                      <AppSelect 
                         value={selectedAccountId} 
                         onChange={e => setSelectedAccountId(e.target.value)}
                         className="w-full bg-white border border-slate-300 rounded-lg p-2.5 text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-400"
                       >
                         <option value="" disabled>Select receiving account...</option>
                         {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                      </select>
+                      </AppSelect>
 
                       <div className="flex gap-2 pt-1">
                         <button 

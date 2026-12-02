@@ -1,0 +1,30 @@
+.people-debt-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,.45fr);gap:12px;margin-bottom:20px;}
+.people-debt-filters label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;color:var(--muted);}
+.people-debt-filters input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-soft);color:var(--ink);outline:none;}
+.people-debt-filters input:focus{border-color:var(--brand-primary);}
+.people-debt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;}
+.people-debt-card{border-radius:22px;padding:20px;min-width:0;}
+.people-debt-heading{display:flex;align-items:center;gap:12px;}
+.people-debt-heading>div{min-width:0;}
+.people-debt-heading h2{font-size:15px;font-weight:700;color:var(--ink);overflow-wrap:anywhere;}
+.people-debt-heading p{font-size:11px;color:var(--muted);margin-top:4px;}
+.people-debt-avatar{display:grid;place-items:center;flex-shrink:0;width:40px;height:40px;border-radius:14px;background:var(--brand-tint);color:var(--brand-primary);font-weight:700;}
+.people-debt-net{display:flex;flex-direction:column;gap:5px;padding:20px 0;}
+.people-debt-net>span,.people-debt-totals span{font-size:11px;color:var(--muted);}
+.people-debt-net>strong{font-size:clamp(21px,2vw,28px);font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.people-debt-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding-top:14px;border-top:1px solid var(--line);}
+.people-debt-totals>div{display:flex;flex-direction:column;gap:5px;min-width:0;}
+.people-debt-totals strong{font-size:13px;font-variant-numeric:tabular-nums;color:var(--ink);overflow-wrap:anywhere;}
+.people-debt-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px;}
+.people-debt-actions>a,.people-debt-actions>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;border-radius:12px;padding:8px 12px;font-size:12px;font-weight:600;}
+.people-debt-actions>a{background:var(--brand-primary);color:#fff;}
+.people-debt-actions>button{background:var(--surface-soft);border:1px solid var(--line);color:var(--ink);}
+.people-debt-history{max-height:280px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:auto;scrollbar-width:none;border-top:1px solid var(--line);margin-top:16px;}
+.people-debt-history::-webkit-scrollbar{display:none;}
+.people-debt-history>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid var(--line);font-size:12px;}
+.people-debt-history>div>div{flex:1;min-width:120px;}
+.people-debt-history p{overflow-wrap:anywhere;color:var(--ink);}
+.people-debt-history small{color:var(--muted);font-size:10px;}
+.people-debt-history button{padding:7px 10px;border-radius:9px;background:var(--brand-tint);color:var(--ink);}
+@media(min-width:1280px){.people-debt-grid{grid-template-columns:repeat(3,minmax(0,1fr));}}
+@media(max-width:639px){.people-debt-grid{grid-template-columns:minmax(0,1fr);}.people-debt-filters{grid-template-columns:minmax(0,1fr);}.people-debt-card{padding:16px;}}

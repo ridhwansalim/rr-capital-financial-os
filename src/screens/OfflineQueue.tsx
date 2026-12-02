@@ -80,7 +80,7 @@ export default function OfflineQueue() {
   }
 
   return <div className="page-shell w-full max-w-4xl mx-auto pb-32">
-    <PageHeader title="Offline transactions" description="Saved on this device until the server confirms them." action={<button onClick={() => void retry()} disabled={!online || busy || !visibleItems.length} className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 font-semibold hover:bg-emerald-500 disabled:opacity-40 sm:w-auto sm:py-2"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />Retry all</button>} />
+    <PageHeader actionInToolbar title="Offline transactions" description="Saved on this device until the server confirms them." action={<button onClick={() => void retry()} disabled={!online || busy || !visibleItems.length} className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 font-semibold hover:bg-emerald-500 disabled:opacity-40 sm:w-auto sm:py-2"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />Retry all</button>} />
     <section className="surface-panel mb-5 flex flex-wrap items-center gap-3 p-4" aria-live="polite">
       <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${online ? 'bg-emerald-500/10 text-emerald-500' : 'bg-amber-500/10 text-amber-500'}`}>{online ? <CheckCircle2 className="h-5 w-5" /> : <WifiOff className="h-5 w-5" />}</span>
       <div className="min-w-0 flex-1"><p className="font-semibold">{online ? 'Connection available' : 'You are offline'}</p><p className="text-sm text-slate-400">{online ? 'Queued entries can sync when you retry.' : 'Reconnect to send queued entries safely.'}</p></div>
@@ -93,6 +93,16 @@ export default function OfflineQueue() {
         <p className="text-sm text-slate-400 mt-1">{accountName(item.from_account_id)} → {accountName(item.to_account_id)} · {formatIndiaDateTime(item.created_at)}</p>
         {item.last_attempt_at && <p className="mt-1 flex items-center gap-1 text-xs text-slate-500"><Clock3 className="h-3 w-3" />Last tried {formatIndiaDateTime(item.last_attempt_at)}</p>}
         {safePersistedOfflineMessage(item.sync_status, item.last_error) && <p className="text-sm text-rose-300 mt-2 break-words" role="alert">{safePersistedOfflineMessage(item.sync_status, item.last_error)}</p>}
+        {item.last_diagnostic && <details className="mt-2 rounded-lg border border-rose-500/20 bg-rose-500/5 p-3 text-xs text-slate-300">
+          <summary className="cursor-pointer font-medium text-rose-300">Last Supabase response details</summary>
+          <dl className="mt-2 space-y-1 break-words">
+            {item.last_diagnostic.status !== null && <div><dt className="inline font-semibold">HTTP status: </dt><dd className="inline">{item.last_diagnostic.status}{item.last_diagnostic.statusText ? ` ${item.last_diagnostic.statusText}` : ''}</dd></div>}
+            {item.last_diagnostic.code && <div><dt className="inline font-semibold">Code: </dt><dd className="inline">{item.last_diagnostic.code}</dd></div>}
+            {item.last_diagnostic.message && <div><dt className="inline font-semibold">Message: </dt><dd className="inline">{item.last_diagnostic.message}</dd></div>}
+            {item.last_diagnostic.details && <div><dt className="inline font-semibold">Details: </dt><dd className="inline">{item.last_diagnostic.details}</dd></div>}
+            {item.last_diagnostic.hint && <div><dt className="inline font-semibold">Hint: </dt><dd className="inline">{item.last_diagnostic.hint}</dd></div>}
+          </dl>
+        </details>}
       </div>
       <div className="flex items-center justify-between gap-3 shrink-0 sm:justify-end"><span className="font-semibold">₹{Number(item.amount).toLocaleString('en-IN')}</span><div className="flex items-center gap-2"><button onClick={() => item.id !== undefined && void retry(item.id)} disabled={!online || busy} aria-label={`Retry ${item.description || 'transaction'}`} className="flex items-center gap-2 rounded-xl bg-[var(--accent-soft)] px-4 py-2 font-medium text-[var(--accent)] hover:brightness-110 disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />Retry</button>{item.sync_status === 'failed' && <button type="button" onClick={() => void discard(item)} disabled={busy} aria-label={`Discard failed ${item.description || 'transaction'}`} className="flex items-center gap-2 rounded-xl border border-rose-500/30 px-3 py-2 text-sm font-medium text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"><Trash2 className="h-4 w-4" />Discard</button>}</div></div>
     </div>)}</div>

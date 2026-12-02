@@ -1,0 +1,7 @@
+.qa-checkpoints/
+design-backups/
+.ota-web-bundle/
+.vercel/
+dist/
+dev-dist/
+android/

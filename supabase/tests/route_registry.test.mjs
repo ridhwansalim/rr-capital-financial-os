@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   AUTH_ROUTE,
+  findRoute,
   getDefaultPlacement,
   getEffectivePlacement,
   getGroupedSettingsRoutes,
@@ -10,8 +11,8 @@ import {
   SETTINGS_GROUPS,
 } from '../../src/lib/routeRegistry.ts'
 
-test('the registry contains 16 protected modules plus 2 dynamic utility routes and the standalone public auth page', () => {
-  assert.equal(ROUTE_REGISTRY.length, 18)
+test('the registry contains 18 protected modules plus 3 dynamic utility routes and the standalone public auth page', () => {
+  assert.equal(ROUTE_REGISTRY.length, 21)
   assert.equal(new Set(ROUTE_REGISTRY.map(route => route.path)).size, ROUTE_REGISTRY.length)
   assert.equal(AUTH_ROUTE.path, '/auth')
   assert.deepEqual(new Set(ROUTE_REGISTRY.map(route => route.settingsGroup)), new Set(SETTINGS_GROUPS))
@@ -35,7 +36,7 @@ test('promoting a settings module removes it from its group; demoting a navbar m
   assert.equal(getEffectivePlacement(ROUTE_REGISTRY.find(route => route.path === '/ledger'), { '/ledger': 'settings' }, false), 'settings')
   assert.ok(grouped['Core Operations & Daily Flow'].includes('/ledger'))
   assert.ok(!grouped['Vaults, Directory & Sync'].includes('/accounts'))
-  assert.deepEqual(grouped['Analytics, Planning & Wellness'], ['/reports'])
+  assert.deepEqual(grouped['Analytics, Planning & Wellness'], ['/reports', '/adviser'])
 })
 
 test('optional modules are hidden until enabled and appear in their canonical group', () => {
@@ -63,9 +64,11 @@ test('the requested routes keep their canonical groups, defaults, and screen loa
     '/chittis': ['Commitments, Credit & Chittis', 'navbar'],
     '/debts': ['Commitments, Credit & Chittis', 'settings'],
     '/accounts': ['Vaults, Directory & Sync', 'settings'],
+    '/vaults': ['Vaults, Directory & Sync', 'settings'],
     '/contacts': ['Vaults, Directory & Sync', 'settings'],
     '/offline': ['Vaults, Directory & Sync', 'settings'],
     '/reports': ['Analytics, Planning & Wellness', 'settings'],
+    '/adviser': ['Analytics, Planning & Wellness', 'settings'],
     '/financial-health': ['Analytics, Planning & Wellness', 'settings'],
     '/budgets': ['Analytics, Planning & Wellness', 'settings'],
     '/savings-goals': ['Analytics, Planning & Wellness', 'settings'],
@@ -73,6 +76,7 @@ test('the requested routes keep their canonical groups, defaults, and screen loa
     '/shopping-lists': ['Tools & Lifestyle Utilities', 'settings'],
     '/settings': ['Core Operations & Daily Flow', 'navbar'],
     '/notifications': ['Core Operations & Daily Flow', 'settings'],
+    '/vaults/:id': ['Vaults, Directory & Sync', 'settings'],
     '/accounts/:id': ['Vaults, Directory & Sync', 'settings'],
     '/customers/:id': ['Vaults, Directory & Sync', 'settings'],
   }
@@ -86,7 +90,21 @@ test('the requested routes keep their canonical groups, defaults, and screen loa
   }
 
   assert.equal(ROUTE_REGISTRY.find(route => route.path === '/notifications')?.utility, true)
-  assert.equal(ROUTE_REGISTRY.length, 18)
+  assert.equal(findRoute('/vaults/example-id')?.path, '/vaults/:id')
+  assert.equal(findRoute('/vaults/example-id/extra'), undefined)
+  assert.equal(findRoute('/vaults/:id')?.utility, true)
+  assert.equal(ROUTE_REGISTRY.length, 21)
 })
 
 console.log('Passed 6 route registry and workspace grouping checks.')
+
+test('Savings is a single always-available destination; old goals links remain compatibility utilities',()=>{
+ const savings=ROUTE_REGISTRY.find(route=>route.path==='/vaults')
+ const legacy=ROUTE_REGISTRY.find(route=>route.path==='/savings-goals')
+ assert.equal(savings.title,'Savings');assert.equal(savings.optionalFeature,undefined)
+ assert.equal(legacy.utility,true);assert.equal(legacy.optionalFeature,undefined)
+ for(const flags of [{},{savings_goals:true}]){
+  const paths=getGroupedSettingsRoutes({},flags,false).flatMap(group=>group.routes.map(route=>route.path))
+  assert.ok(paths.includes('/vaults'));assert.ok(!paths.includes('/savings-goals'))
+ }
+})

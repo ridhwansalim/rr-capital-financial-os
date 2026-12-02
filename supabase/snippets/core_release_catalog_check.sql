@@ -54,13 +54,14 @@ BEGIN
     RAISE EXCEPTION 'account_balances grants do not match the read-only contract';
   END IF;
 
-  -- The final core release also protects credit-line history, keeps Telegram
+  -- The final core release also protects account configuration/history, keeps Telegram
   -- delivery destinations out of the browser surface, and makes the private
   -- workflow/API deny boundary explicit in RLS.
-  IF NOT EXISTS (
+  IF EXISTS (
     SELECT 1 FROM pg_trigger
      WHERE tgrelid='public.transactions'::regclass
-       AND tgname='z_validate_credit_line_limit' AND NOT tgisinternal
+       AND tgname IN ('z_validate_credit_line_limit','zz_validate_account_credit_timeline')
+       AND NOT tgisinternal
   ) OR NOT EXISTS (
     SELECT 1 FROM pg_trigger
      WHERE tgrelid='public.accounts'::regclass
@@ -70,7 +71,7 @@ BEGIN
      WHERE tgrelid='public.accounts'::regclass
        AND tgname='prevent_account_type_change_with_history' AND NOT tgisinternal
   ) THEN
-    RAISE EXCEPTION 'Chronological credit-line history protections are missing';
+    RAISE EXCEPTION 'Credit transaction soft limits or account history protections are misconfigured';
   END IF;
 
   IF has_table_privilege('authenticated','public.profiles','SELECT')

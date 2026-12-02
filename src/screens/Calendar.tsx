@@ -1,14 +1,20 @@
-import React, { useState, useEffect, useRef } from 'react'
-import { createPortal } from 'react-dom'
+import AppSelect from '../components/ui/AppSelect'
+import InfoHint from '../components/ui/InfoHint'
+import { formatINR } from '../lib/formatCurrency'
+import DateInput from '../components/ui/DateInput'
+import FinancialModal from '../components/ui/FinancialModal'
+import {ModalPresence} from '../components/ui/ModalSelectionMotion'
+import ModalChangeText from '../components/ui/ModalChangeText'
+import AnimatedNumber from '../components/motion/AnimatedNumber'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Calendar as CalendarIcon, Plus, ChevronLeft, ChevronRight, IndianRupee, Loader2, CalendarDays, X, Wallet, Trash2, Search, Users, User, UserPlus, ArrowUpRight, ArrowRightLeft, History } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { usePageOwnerId, usePageSnapshot } from '../lib/pageData'
 import { safeBackendErrorMessage, safeCaughtErrorMessage } from '../lib/safeErrorMessages'
 import { useModalBack } from '../lib/useModalBack'
 import { formatIndiaDate, indiaDateInputToIso, monthlyInstallmentDate, toIndiaDateInputValue } from '../lib/financeDate'
 import InstallmentHistoryModal from '../components/InstallmentHistoryModal'
 import { format } from 'date-fns'
-import { DayPicker } from 'react-day-picker'
-import 'react-day-picker/dist/style.css'
 import PageHeader from '../components/PageHeader'
 import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from '../components/ui/liquidGlassSwitcherItem'
@@ -44,10 +50,18 @@ const monthIndex = (value: string) => {
 }
 
 export default function Calendar() {
-  const [emis, setEmis] = useState<EMI[]>([])
-  const [accounts, setAccounts] = useState<any[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
+  const currentUserId=usePageOwnerId()
+  const loadEngineData=useCallback(async()=>{
+    const [accountResult,contactResult,emiResult]=await Promise.all([
+      supabase.from('accounts').select('id,name,type').order('name'),
+      supabase.from('contacts').select('id,name').eq('owner_id',currentUserId).order('name').limit(10),
+      supabase.from('recurring_emis').select('*').or(`owner_id.eq.${currentUserId},counterparty_profile_id.eq.${currentUserId}`).order('start_date'),
+    ])
+    for(const result of [accountResult,contactResult,emiResult]) if(result.error) throw result.error
+    return {accounts:accountResult.data || [],emis:(emiResult.data || []) as EMI[],myContacts:(contactResult.data || []).map(contact=>({id:contact.id,name:contact.name,subtitle:'Shadow Contact',type:'contact' as const}))}
+  },[currentUserId])
+  const {data,isLoading,refresh:fetchEngineData}=usePageSnapshot('calendar',loadEngineData)
+  const accounts=data?.accounts || [],emis=data?.emis || [],myContacts=data?.myContacts || []
   
   const [currentDate, setCurrentDate] = useState(() => new Date(`${toIndiaDateInputValue()}T12:00:00`))
   const [selectedDay, setSelectedDay] = useState(() => Number(toIndiaDateInputValue().slice(-2)))
@@ -67,20 +81,20 @@ export default function Calendar() {
   const [startDate, setStartDate] = useState<Date | undefined>(() => new Date(`${toIndiaDateInputValue()}T12:00:00`))
   const [endDate, setEndDate] = useState<Date | undefined>()
   const [payAccountId, setPayAccountId] = useState('')
+  const initialPayAccount = useRef('')
+  const [payCharges,setPayCharges] = useState('')
+  const payingLoan = Boolean(payEmiData?.role==='bank' && accounts.some(account=>account.id===payEmiData.emi.credit_account_id && account.type==='loan'))
   const [payDate, setPayDate] = useState(() => toIndiaDateInputValue())
+  const payFormDirty = Boolean(payCharges !== '' || payAccountId !== initialPayAccount.current || payDate !== toIndiaDateInputValue())
 
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearching, setIsSearching] = useState(false)
   const [isFocused, setIsFocused] = useState(false)
   const [searchResults, setSearchResults] = useState<SearchEntity[]>([])
-  const [myContacts, setMyContacts] = useState<SearchEntity[]>([])
   const [selectedEntity, setSelectedEntity] = useState<SearchEntity | null>(null)
   const [newShadowName, setNewShadowName] = useState('')
   
-  const [isStartPopoverOpen, setIsStartPopoverOpen] = useState(false)
-  const [isEndPopoverOpen, setIsEndPopoverOpen] = useState(false)
-  const [showEmiAdvanced, setShowEmiAdvanced] = useState(false)
-  const popoverRef = useRef<HTMLDivElement>(null)
+  const popoverRef = useRef<HTMLElement>(null)
   const resetEmiForm = () => {
     setEmiType('personal')
     setNewEmi({ name: '', amount: '', account_id: accounts[0]?.id || '', credit_account_id: '' })
@@ -93,9 +107,6 @@ export default function Calendar() {
     setSearchQuery('')
     setSearchResults([])
     setIsFocused(false)
-    setIsStartPopoverOpen(false)
-    setIsEndPopoverOpen(false)
-    setShowEmiAdvanced(false)
   }
   const emiFormDirty = Boolean(
     newEmi.name || newEmi.amount || principal || processingFee || selectedEntity || newShadowName || searchQuery ||
@@ -103,54 +114,15 @@ export default function Calendar() {
     !startDate || format(startDate, 'yyyy-MM-dd') !== toIndiaDateInputValue() || endDate
   )
   useModalBack(isAddModalOpen, () => { resetEmiForm(); setIsAddModalOpen(false) }, emiFormDirty, 'Discard this recurring payment form?')
-  useModalBack(!!payEmiData, () => setPayEmiData(null), Boolean(payAccountId || payDate !== toIndiaDateInputValue()), 'Discard this payment form?')
+  useModalBack(!!payEmiData, () => setPayEmiData(null), payFormDirty, 'Discard this payment form?')
 
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) {
-        setIsStartPopoverOpen(false)
-        setIsEndPopoverOpen(false)
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside)
-    return () => document.removeEventListener("mousedown", handleClickOutside)
-  }, [])
-
-  const fetchEngineData = async () => {
-    setIsLoading(true)
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const user = session?.user
-      if (!user) return
-      setCurrentUserId(user.id)
-
-      const [accountResult, contactResult, emiResult] = await Promise.all([
-        supabase.from('accounts').select('id, name, type').order('name'),
-        supabase.from('contacts').select('id, name').eq('owner_id', user.id).order('name').limit(10),
-        supabase.from('recurring_emis').select('*').or(`owner_id.eq.${user.id},counterparty_profile_id.eq.${user.id}`).order('start_date'),
-      ])
-
-      const { data: accData } = accountResult
-      if (accData) {
-        setAccounts(accData)
-        if (accData.length > 0 && !newEmi.account_id) setNewEmi(prev => ({ ...prev, account_id: accData[0].id }))
-      }
-
-      const { data: contacts } = contactResult
-      if (contacts) setMyContacts(contacts.map(c => ({ id: c.id, name: c.name, subtitle: 'Shadow Contact', type: 'contact' })))
-
-      const { data: emiData, error: emiError } = emiResult
-      if (emiError) throw emiError
-      if (emiData) setEmis(emiData)
-    } catch { console.error('Could not load calendar data') } finally { setIsLoading(false) }
-  }
-
-  useEffect(() => { fetchEngineData() }, [])
+  useEffect(()=>{if(accounts.length) setNewEmi(current=>current.account_id?current:{...current,account_id:accounts[0].id})},[accounts])
 
   useEffect(() => {
     if (!searchQuery.trim()) { setSearchResults([]); return }
     if (selectedEntity || newShadowName === searchQuery) return
 
+    let active = true
     const delayDebounceFn = setTimeout(async () => {
       setIsSearching(true)
       try {
@@ -170,16 +142,17 @@ export default function Calendar() {
             }
           })
         }
-        setSearchResults(combined)
-      } catch { console.error('Calendar counterparty search failed') } finally { setIsSearching(false) }
-    }, 500)
-    return () => clearTimeout(delayDebounceFn)
+        if (active) setSearchResults(combined)
+      } catch { if (active) setSearchResults([]) } finally { if (active) setIsSearching(false) }
+    }, 250)
+    return () => { active = false; clearTimeout(delayDebounceFn) }
   }, [searchQuery, selectedEntity, newShadowName, currentUserId])
 
   const handleAddEMI = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!startDate) return alert("Start date is required.")
     if (!endDate) return alert("End date is strictly required to generate the EMI progress tracker.")
+    if (emiType !== 'personal' && !selectedEntity && !newShadowName.trim()) return alert('Select a person or choose Add as private contact below the search field.')
     setIsSubmitting(true)
 
     try {
@@ -202,9 +175,14 @@ export default function Calendar() {
         if (selectedEntity) {
           if (selectedEntity.type === 'profile') finalProfileId = selectedEntity.id
           if (selectedEntity.type === 'contact') finalShadowContactId = selectedEntity.id
-        } else if (newShadowName) {
-          const { data: newContact } = await supabase.from('contacts').insert({ owner_id: user.id, name: newShadowName }).select('id').single()
-          finalShadowContactId = newContact?.id
+        } else if (newShadowName.trim()) {
+          const contactId = crypto.randomUUID(), name = newShadowName.trim()
+          const { error: contactError } = await supabase.from('contacts').insert({ id: contactId, owner_id: user.id, name })
+          if (contactError) throw contactError
+          finalShadowContactId = contactId
+          setSelectedEntity({ id: contactId, name, subtitle: 'Private contact', type: 'contact' })
+          setNewShadowName('')
+          setSearchQuery('')
         }
 
         const { error: rpcError } = await supabase.rpc('propose_p2p_emi', {
@@ -250,12 +228,14 @@ export default function Calendar() {
         alert("Payment request sent to Escrow! Waiting for receiver to approve.")
       } else if (role === 'bank') {
         bankPaymentRequestId.current ||= crypto.randomUUID()
-        const { error } = await supabase.rpc('pay_bank_emi', {
+        if (payingLoan && (payCharges.trim()==='' || !Number.isFinite(Number(payCharges)) || Number(payCharges)<0 || Number(payCharges)>Number(emi.amount))) throw new Error('Enter the interest and fees included in this payment, or enter 0.')
+        const { error } = await supabase.rpc(payingLoan?'pay_loan_installment':'pay_bank_emi', {
           p_request_id: bankPaymentRequestId.current,
           p_emi_id: emi.id,
           p_account_id: payAccountId,
           p_expected_month: currentMonth,
-          p_created_at: secureDate
+          p_created_at: secureDate,
+          ...(payingLoan?{p_interest_and_fees:Number(payCharges)}:{})
         })
         if (error) throw error
         bankPaymentRequestId.current = null
@@ -285,7 +265,12 @@ export default function Calendar() {
     bankPaymentRequestId.current = crypto.randomUUID()
     peerPaymentRequestId.current = crypto.randomUUID()
     setBankInstallments([])
+    const preferredAccount = currentUserId === emi.owner_id ? emi.initiator_account_id || emi.account_id || '' : ''
+    initialPayAccount.current = accounts.some(account => account.id === preferredAccount) ? preferredAccount : ''
+    setPayAccountId(initialPayAccount.current)
+    setPayDate(toIndiaDateInputValue())
     setPayEmiData({ emi, role, currentMonth: nextMonth })
+    setPayCharges('')
     if (emi.type !== 'personal' || role !== 'bank') return
     const { data, error } = await supabase.rpc('list_installment_occurrences', {
       p_schedule_kind: 'BANK_EMI', p_schedule_id: emi.id
@@ -340,7 +325,7 @@ export default function Calendar() {
 
   return (
     <div className="page-shell relative w-full max-w-6xl mx-auto animate-in fade-in duration-300 pb-32">
-      <PageHeader title="Calendar & EMIs" description="Track your recurring payments and P2P obligations" icon={<CalendarIcon className="text-indigo-400" />} action={<button onClick={() => setIsAddModalOpen(true)} className="flex w-full items-center justify-center rounded-xl bg-indigo-500 px-4 py-3 font-bold text-white transition-all hover:bg-indigo-400 sm:w-auto sm:py-2">
+      <PageHeader actionInToolbar title="Calendar & EMIs" description="Track your recurring payments and P2P obligations" icon={<CalendarIcon className="text-indigo-400" />} action={<button onClick={() => setIsAddModalOpen(true)} className="flex w-full items-center justify-center rounded-xl bg-indigo-500 px-4 py-3 font-bold text-white transition-all hover:bg-indigo-400 sm:w-auto sm:py-2">
           <Plus className="w-4 h-4 mr-2" /> Add Recurring
         </button>} />
 
@@ -389,7 +374,7 @@ export default function Calendar() {
               {getEmisOnDay(selectedDay).length ? <div className="space-y-2">{getEmisOnDay(selectedDay).map(emi => (
                 <div key={emi.id} className="flex items-center justify-between gap-3 rounded-xl bg-rose-500/10 border border-rose-500/20 px-3 py-2.5">
                   <span className="min-w-0 truncate text-sm font-medium">{emi.name}</span>
-                  <span className="shrink-0 flex items-center text-sm font-bold text-rose-400"><IndianRupee className="w-3.5 h-3.5" />{Number(emi.amount).toLocaleString('en-IN')}</span>
+                  <span className="shrink-0 flex items-center text-sm font-bold text-rose-400"><IndianRupee className="w-3.5 h-3.5" />{<AnimatedNumber value={Number(Number(emi.amount))} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN')} />}</span>
                 </div>
               ))}</div> : <p className="text-sm text-slate-500">No scheduled payments on this date.</p>}
             </div>
@@ -400,7 +385,7 @@ export default function Calendar() {
               <h3 className="text-sm font-bold text-indigo-400 uppercase tracking-wider mb-1">Total {monthName} Outflow</h3>
               <div className="flex items-center text-3xl font-black text-white">
                 <IndianRupee className="w-6 h-6 text-white/50 mr-1" />
-                {totalMonthlyObligation.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                {<AnimatedNumber value={Number(totalMonthlyObligation)} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} />}
               </div>
             </div>
 
@@ -437,7 +422,7 @@ export default function Calendar() {
                     <div key={emi.id} className={`p-4 bg-black/40 border border-white/10 rounded-2xl group relative overflow-hidden transition-all hover:bg-white/5 ${isFullyCompleted ? 'opacity-50' : ''}`}>
                       <div className="flex justify-between items-start mb-2">
                         <h3 className="font-bold text-slate-200 text-sm truncate pr-2">{emi.name}</h3>
-                        <span className="text-rose-400 font-bold text-sm">₹{Number(emi.amount).toLocaleString('en-IN')}</span>
+                        <span className="text-rose-400 font-bold text-sm">₹{<AnimatedNumber value={Number(Number(emi.amount))} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN')} />}</span>
                       </div>
                       
                       <div className="text-xs font-medium text-slate-500 mb-3 bg-white/5 px-2 py-0.5 rounded-md inline-block">
@@ -496,20 +481,9 @@ export default function Calendar() {
       )}
 
       {/* ADD EMI MODAL */}
-      {isAddModalOpen && createPortal(
-        <div className="fixed inset-0 z-[100] my-auto flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="app-dialog app-recurring-plan-modal my-auto w-full max-w-lg max-h-[calc(100dvh-1.5rem)] flex flex-col rounded-3xl backdrop-blur-2xl bg-slate-900 border border-white/20 shadow-2xl relative animate-in zoom-in-95 text-white" ref={popoverRef}>
-            <div className="shrink-0 px-4 pt-4 pb-3 sm:px-6 border-b border-white/10">
-            <button type="button" aria-label="Close recurring plan" onClick={() => { if (!emiFormDirty || window.confirm('Discard this recurring payment form?')) { resetEmiForm(); setIsAddModalOpen(false) } }} className="absolute top-3 right-3 p-2 text-white/60 hover:text-white rounded-full hover:bg-white/10 transition-colors z-10"><X className="w-5 h-5" /></button>
-            
-            <div className="flex items-center mb-2 pr-10">
-              <div className="p-2.5 bg-indigo-500/20 rounded-2xl mr-3 border border-indigo-500/20"><CalendarDays className="w-5 h-5 text-indigo-400" /></div>
-              <div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--brand-primary)]">Recurring plan</p><h2 className="mt-0.5 text-lg font-bold">New EMI Schedule</h2><p className="text-xs text-[var(--muted)]">Set the payment, dates, and account</p></div>
-            </div>
-
-            </div>
-            <form onSubmit={handleAddEMI} className="min-h-0 flex flex-col">
-            <div className="app-recurring-plan-body min-h-0 overflow-hidden overscroll-contain px-3 py-2 sm:px-6 sm:py-3 space-y-1.5 sm:space-y-2.5">
+      {isAddModalOpen && <FinancialModal title="New EMI Schedule" eyebrow="Recurring plan" onClose={() => { if (!emiFormDirty || window.confirm('Discard this recurring payment form?')) { resetEmiForm(); setIsAddModalOpen(false) } }} closeLabel="Close recurring plan" busy={isSubmitting} className="financial-modal--recurring" dialogRef={popoverRef} motionKey={emiType}>
+            <form onSubmit={handleAddEMI} className="fm-form">
+            <div className="fm-body app-recurring-plan-body">
               <LiquidGlassSwitcher activeKey={emiType} label="Recurring plan type" className="app-modal-liquid-switcher w-full">
                 {(['personal', 'lent', 'borrowed'] as const).map((t) => (
                   <button key={t} type="button" aria-pressed={emiType === t} onClick={() => setEmiType(t)} {...liquidGlassItemProps(t, emiType === t, 'min-w-0 flex-1 px-1.5 py-2 text-[10px] font-bold capitalize sm:text-xs md:text-sm')}>
@@ -518,23 +492,29 @@ export default function Calendar() {
                 ))}
               </LiquidGlassSwitcher>
 
-              <div className="flex flex-col space-y-1">
-                <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Name / Item</label>
+              <div className="fm-grid"><div className="fm-field fm-wide">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Name / Item</label>
+                  <InfoHint key={emiType} label="About this EMI schedule">
+                    <p>{emiType === 'personal' ? 'Link your existing loan to track its outstanding. Saving a schedule does not create another debt or payment.' : emiType === 'lent' ? 'You pay the lender; this person repays you. This creates a separate debt between you and them.' : 'This person pays the lender; you repay them. This creates a separate debt between you and them.'}</p>
+                    <p>The payment account is a default, not a commitment. You can choose a different account for every installment. Nothing is paid automatically.</p>
+                    {emiType === 'personal' ? <p>For an ongoing loan, start with the next unpaid due date. Enter the interest and fees included in each payment when you record it.</p> : <p>If you enter a setup fee, it is recorded against the selected account when the proxy request is accepted.</p>}
+                  </InfoHint>
+                </div>
                 <input type="text" required placeholder="e.g., Phone installment" value={newEmi.name} onChange={(e) => setNewEmi({...newEmi, name: e.target.value})} className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
               </div>
 
-              {emiType !== 'personal' && (
-                <>
+              <ModalPresence show={emiType !== 'personal'} className="fm-wide"><div className="fm-grid">
                   <div className="flex flex-col space-y-1 relative">
-                    <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Who is this for?</label>
+                    <label htmlFor="emi-person" className="text-xs font-semibold tracking-wide text-white/50 uppercase"><ModalChangeText text={emiType === 'lent' ? 'Who repays you?' : 'Who do you repay?'} /></label>
                     <div className="relative">
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/40" />
-                    <input type="text" placeholder="Search user or add contact..." value={selectedEntity ? selectedEntity.name : (newShadowName || searchQuery)} onChange={(e) => { setSelectedEntity(null); setNewShadowName(''); setSearchQuery(e.target.value) }} onFocus={() => setIsFocused(true)} onBlur={() => setTimeout(() => setIsFocused(false), 200)} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-10 py-2.5 text-white outline-none focus:border-indigo-500/50" required disabled={isSubmitting} />
+                    <input id="emi-person" aria-label={emiType === 'lent' ? 'Who repays you?' : 'Who do you repay?'} type="text" placeholder="Search people or add a private contact..." value={selectedEntity ? selectedEntity.name : (newShadowName || searchQuery)} onChange={(e) => { setSelectedEntity(null); setNewShadowName(''); setSearchQuery(e.target.value) }} onFocus={() => setIsFocused(true)} onBlur={() => setTimeout(() => setIsFocused(false), 200)} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-10 py-2.5 text-white outline-none focus:border-indigo-500/50" required disabled={isSubmitting} />
                       {(selectedEntity || newShadowName) && <button type="button" aria-label="Clear selected contact" onClick={() => { setSelectedEntity(null); setNewShadowName(''); setSearchQuery(''); }} className="absolute inset-y-0 right-0 pr-3 flex items-center text-white/40 hover:text-white"><X className="h-4 w-4" /></button>}
                     </div>
 
                     {isFocused && !searchQuery && !selectedEntity && !newShadowName && myContacts.length > 0 && (
-                      <div className="absolute top-[105%] left-0 right-0 bg-slate-900 border border-white/10 rounded-xl overflow-hidden shadow-2xl z-50 animate-in fade-in max-h-48 overflow-y-auto">
+                      <div className="rr-menu-surface fm-search-results absolute top-[105%] left-0 right-0 bg-slate-900 border border-white/10 rounded-xl overflow-hidden shadow-2xl z-50 animate-in fade-in max-h-48 overflow-y-auto">
                         <div className="px-4 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wider bg-black/40 border-b border-white/5">Your Contacts</div>
                         {myContacts.map(contact => (
                           <button key={contact.id} type="button" onClick={() => { setSelectedEntity(contact); setIsFocused(false); }} className="w-full flex items-center px-4 py-3 hover:bg-white/10 transition-colors border-b border-white/5">
@@ -544,8 +524,12 @@ export default function Calendar() {
                         ))}
                       </div>
                     )}
-                    {searchQuery && !selectedEntity && !newShadowName && (
-                      <div className="absolute top-[105%] left-0 right-0 bg-slate-900 border border-white/10 rounded-xl overflow-hidden shadow-2xl z-50 animate-in fade-in max-h-48 overflow-y-auto">
+                    {searchQuery.trim() && !selectedEntity && !newShadowName && (
+                      <div className="rr-menu-surface fm-search-results absolute top-[105%] left-0 right-0 bg-slate-900 border border-white/10 rounded-xl overflow-hidden shadow-2xl z-50 animate-in fade-in max-h-48 overflow-y-auto">
+                        {isSearching && <p role="status" className="px-4 py-2 text-xs">Searching people...</p>}
+                        <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { setNewShadowName(searchQuery.trim()); setSearchQuery(''); setSearchResults([]); setIsSearching(false); setIsFocused(false) }} className="w-full flex items-center gap-3 px-4 py-3 text-left border-b border-white/10">
+                          <UserPlus className="h-4 w-4 shrink-0" /><span className="min-w-0 break-words">Add {searchQuery.trim()} as private contact</span>
+                        </button>
                         {searchResults.map(entity => (
                           <button key={entity.id} type="button" onClick={() => { setSelectedEntity(entity); setSearchQuery(''); setIsFocused(false); }} className="w-full flex items-center px-4 py-3 hover:bg-white/10 transition-colors border-b border-white/5">
                             <div className={`p-2 rounded-full mr-3 ${entity.type === 'contact' ? 'bg-emerald-500/20' : 'bg-indigo-500/20'}`}>
@@ -559,118 +543,93 @@ export default function Calendar() {
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col space-y-1">
+                    <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
                       <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Principal (₹)</label>
                       <input type="number" step="0.01" required placeholder="60000" value={principal} onChange={(e) => setPrincipal(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
                     </div>
-                    <div className="flex flex-col space-y-1">
+                    <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
                       <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Fee (₹)</label>
                       <input type="number" step="0.01" required placeholder="1500" value={processingFee} onChange={(e) => setProcessingFee(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
                     </div>
                   </div>
-                </>
-              )}
+                </div></ModalPresence>
 
-              <div className="flex flex-col space-y-1">
+              <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
                 <label className="text-xs font-semibold tracking-wide text-indigo-400 uppercase">Monthly EMI (₹)</label>
                 <input type="number" step="0.01" required placeholder="5000" value={newEmi.amount} onChange={(e) => setNewEmi({...newEmi, amount: e.target.value})} className="app-emi-amount-input w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-rose-400 font-bold outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
               </div>
 
-              <div className="flex flex-col space-y-1">
-                <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Deducted From</label>
-                <select value={newEmi.account_id} onChange={(e) => setNewEmi({...newEmi, account_id: e.target.value})} className="w-full bg-black/40 border border-white/10 rounded-xl px-2 py-2 text-sm text-white outline-none focus:border-indigo-500/50 appearance-none" required disabled={isSubmitting}>
+              <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
+                <label htmlFor="emi-default-account" className="text-xs font-semibold tracking-wide text-white/50 uppercase">Default payment account</label>
+                <AppSelect id="emi-default-account" aria-label="Default payment account" value={newEmi.account_id} onChange={(e) => setNewEmi({...newEmi, account_id: e.target.value})} className="w-full bg-black/40 border border-white/10 rounded-xl px-2 py-2 text-sm text-white outline-none focus:border-indigo-500/50 appearance-none" required disabled={isSubmitting}>
                   {accounts.map(acc => <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name}</option>)}
-                </select>
+                </AppSelect>
               </div>
-              <div className="grid grid-cols-2 gap-3 relative">
-                <div className="flex flex-col space-y-1">
+              <div className="fm-grid fm-wide relative">
+                <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
                   <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Start Date</label>
-                  <button type="button" onClick={() => { setIsStartPopoverOpen(!isStartPopoverOpen); setIsEndPopoverOpen(false); }} className="w-full flex items-center justify-between bg-black/40 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-indigo-500/50 text-left sm:text-sm" disabled={isSubmitting}>
-                    {startDate ? format(startDate, "MMM d, yyyy") : <span>Pick a date</span>} <CalendarIcon className="w-4 h-4 text-white/50" />
-                  </button>
-                  {isStartPopoverOpen && (
-                    <div className="absolute top-[105%] left-0 z-50 bg-slate-900 border border-slate-700 rounded-xl p-2 shadow-2xl">
-                      <DayPicker mode="single" selected={startDate} onSelect={(date) => { setStartDate(date); setIsStartPopoverOpen(false); }} className="text-white" showOutsideDays />
-                    </div>
-                  )}
+                  <DateInput aria-label="Start Date" value={startDate?format(startDate,'yyyy-MM-dd'):''} onChange={event=>setStartDate(event.target.value?new Date(`${event.target.value}T12:00:00`):undefined)} disabled={isSubmitting}/>
+
                 </div>
 
-                <div className="flex flex-col space-y-1">
+                <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
                   <label className="text-xs font-semibold tracking-wide text-rose-400 uppercase">End Date *</label>
-                  <button type="button" onClick={() => { setIsEndPopoverOpen(!isEndPopoverOpen); setIsStartPopoverOpen(false); }} className="w-full flex items-center justify-between bg-black/40 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-rose-500/50 text-left sm:text-sm" disabled={isSubmitting}>
-                    {endDate ? format(endDate, "MMM d, yyyy") : <span className="text-white/50">Required</span>} <CalendarIcon className="w-4 h-4 text-white/50" />
-                  </button>
-                  {isEndPopoverOpen && (
-                    <div className="absolute top-[105%] right-0 z-50 bg-slate-900 border border-slate-700 rounded-xl p-2 shadow-2xl">
-                      <DayPicker mode="single" selected={endDate} onSelect={(date) => { setEndDate(date); setIsEndPopoverOpen(false); }} className="text-white" showOutsideDays disabled={[(date) => (startDate ? date < startDate : false)]} />
-                    </div>
-                  )}
+                  <DateInput aria-label="End Date" required min={startDate?format(startDate,'yyyy-MM-dd'):undefined} value={endDate?format(endDate,'yyyy-MM-dd'):''} onChange={event=>setEndDate(event.target.value?new Date(`${event.target.value}T12:00:00`):undefined)} disabled={isSubmitting}/>
+
                 </div>
               </div>
 
-              {emiType === 'personal' && (
-                <details className="group rounded-xl border border-white/10 bg-black/15 px-3 py-2" open={showEmiAdvanced} onToggle={event => setShowEmiAdvanced((event.currentTarget as HTMLDetailsElement).open)}>
-                  <summary className="cursor-pointer list-none text-xs font-semibold text-white/65 [&::-webkit-details-marker]:hidden">Advanced · credit balance tracking <span className="float-right text-white/35 transition-transform group-open:rotate-180">⌄</span></summary>
+              <ModalPresence show={emiType === 'personal'} className="fm-wide">
                   <div className="pt-3 space-y-1">
-                    <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Credit or Pay Later account (optional)</label>
-                    <select value={newEmi.credit_account_id} onChange={e => setNewEmi({...newEmi, credit_account_id: e.target.value})} className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-2.5 text-white outline-none focus:border-indigo-500/50 appearance-none" disabled={isSubmitting}>
+                    <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Loan, credit or Pay Later account (optional)</label>
+                    <AppSelect aria-label="Linked loan or credit account" value={newEmi.credit_account_id} onChange={e => setNewEmi({...newEmi, credit_account_id: e.target.value})} className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-2.5 text-white outline-none focus:border-indigo-500/50 appearance-none" disabled={isSubmitting}>
                       <option value="">Record EMI as expense</option>
-                      {accounts.filter(acc => ['credit', 'credit_card', 'pay_later'].includes(acc.type)).map(acc => <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name}</option>)}
-                    </select>
-                    <p className="text-[11px] text-white/40">Link a purchase already recorded in full. Each EMI reduces that balance without adding another expense.</p>
-                  </div>
-                </details>
-              )}
+                      {accounts.filter(acc => ['credit', 'credit_card', 'pay_later', 'loan'].includes(acc.type)).map(acc => <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name}</option>)}
+                    </AppSelect>
 
-            </div>
-              <div className="app-recurring-plan-actions shrink-0 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+                  </div>
+                </ModalPresence>
+
+            </div></div>
+              <div className="fm-footer app-recurring-plan-actions">
               <button type="submit" disabled={isSubmitting} className="app-recurring-plan-submit flex h-10 w-full items-center justify-center rounded-xl bg-indigo-500 px-4 text-sm font-bold text-white transition-colors hover:bg-indigo-600 shadow-[0_0_15px_rgba(99,102,241,0.4)] disabled:opacity-50">
-                {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : emiType === 'personal' ? 'Save Personal EMI' : 'Send EMI Request'}
+                {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <ModalChangeText text={emiType === 'personal' ? 'Save Personal EMI' : 'Send EMI Request'}/>}
               </button>
               </div>
             </form>
-          </div>
-        </div>
-      , document.body)}
+      </FinancialModal>}
 
       {/* SMART PAY INSTALLMENT MODAL */}
       {payEmiData && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-slate-900 border border-white/10 p-6 rounded-3xl w-full max-w-md shadow-2xl">
-            <h2 className="text-xl font-bold mb-2 text-white flex items-center">
-              {payEmiData.role === 'bank' ? <ArrowUpRight className="w-5 h-5 mr-2 text-rose-400" /> : <ArrowRightLeft className="w-5 h-5 mr-2 text-amber-400" />}
-              {payEmiData.role === 'bank' ? 'Log Bank Payment' : 'Send Payment to Peer'}
-            </h2>
-            <p className="text-sm text-slate-400 mb-6">Logging monthly payment of <strong className="text-white">₹{Number(payEmiData.emi.amount).toLocaleString('en-IN')}</strong> for {payEmiData.emi.name}.{payEmiData.emi.credit_account_id ? ' This transfers your payment to the linked credit account and reduces its outstanding balance.' : ''}</p>
-            
-            <form onSubmit={handlePayInstallment} className="space-y-4">
+        <FinancialModal title={payEmiData.role === 'bank' ? 'Log Bank Payment' : 'Send Payment to Peer'} eyebrow="Installment payment" onClose={() => { if (payFormDirty && !window.confirm('Discard this payment form?')) return; bankPaymentRequestId.current = null; peerPaymentRequestId.current = null; setPayEmiData(null) }} busy={isSubmitting}>
+<form onSubmit={handlePayInstallment} className="fm-form"><div className="fm-body"><p className="text-sm text-slate-400 mb-6">Logging monthly payment of <strong className="text-white">₹{(Number(payEmiData.emi.amount)).toLocaleString('en-IN')}</strong> for {payEmiData.emi.name}.{payingLoan ? ' Only the principal portion reduces the loan; enter its interest and fees below.' : payEmiData.emi.credit_account_id ? ' This transfers your payment to the linked credit account and reduces its outstanding balance.' : ''}</p><div className="fm-grid">
               {payEmiData.emi.type === 'personal' && payEmiData.role === 'bank' && (
                 <div>
                   <label className="text-xs font-semibold text-slate-400 uppercase">Installment to pay</label>
-                  <select required value={payEmiData.currentMonth} onChange={event => { bankPaymentRequestId.current = crypto.randomUUID(); setPayEmiData({ ...payEmiData, currentMonth: Number(event.target.value) }) }} className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50">
+                  <AppSelect required value={payEmiData.currentMonth} onChange={event => { bankPaymentRequestId.current = crypto.randomUUID(); setPayCharges(''); setPayEmiData({ ...payEmiData, currentMonth: Number(event.target.value) }) }} className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50">
                     {bankInstallments.filter(item => item.status !== 'PAID'
                       && (item.status !== 'UNCONFIRMED' || item.due_date >= toIndiaDateInputValue()))
                       .map(item => <option key={item.installment_number} value={item.installment_number}>Month {item.installment_number} · due {formatIndiaDate(item.due_date)}</option>)}
-                  </select>
+                  </AppSelect>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-4">
+              <div className="fm-grid fm-wide">
                 <div>
                   <label className="text-xs font-semibold text-slate-400 uppercase">Payment Date</label>
-                  <input type="date" required max={toIndiaDateInputValue()} value={payDate} onChange={e => { bankPaymentRequestId.current = crypto.randomUUID(); peerPaymentRequestId.current = crypto.randomUUID(); setPayDate(e.target.value) }} className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50" />
+                  <DateInput type="date" required max={toIndiaDateInputValue()} value={payDate} onChange={e => { bankPaymentRequestId.current = crypto.randomUUID(); peerPaymentRequestId.current = crypto.randomUUID(); setPayDate(e.target.value) }} className="w-full mt-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50" />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-400 uppercase">Pay From</label>
                   <div className="relative mt-1">
-                    <Wallet className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                    <select required value={payAccountId} onChange={e => { bankPaymentRequestId.current = crypto.randomUUID(); peerPaymentRequestId.current = crypto.randomUUID(); setPayAccountId(e.target.value) }} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-indigo-500/50 appearance-none">
+                    <AppSelect aria-label="Pay From" required value={payAccountId} onChange={e => { bankPaymentRequestId.current = crypto.randomUUID(); peerPaymentRequestId.current = crypto.randomUUID(); setPayAccountId(e.target.value) }} className="w-full bg-black/40 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-indigo-500/50 appearance-none">
                       <option value="" disabled>Select source...</option>
                       {accounts.map(acc => <option key={acc.id} value={acc.id}>{acc.name}</option>)}
-                    </select>
+                    </AppSelect>
                   </div>
                 </div>
               </div>
 
+              {payingLoan && <div className="fm-field fm-wide"><label htmlFor="loan-installment-charges">Interest and fees included in this EMI</label><input id="loan-installment-charges" type="number" required min="0" max={Number(payEmiData.emi.amount)} step="0.01" value={payCharges} placeholder="Enter charges, or 0" onChange={e=>{bankPaymentRequestId.current=crypto.randomUUID();setPayCharges(e.target.value)}} disabled={isSubmitting}/><p className="account-edit-help">Total bank payment: {formatINR(Number(payEmiData.emi.amount))}. {payCharges.trim()!=='' && Number(payCharges)>=0 && Number(payCharges)<=Number(payEmiData.emi.amount)?`Principal reduction: ${formatINR(Number(payEmiData.emi.amount)-Number(payCharges))}.`:'Enter the lender’s interest and fee amount to calculate the principal reduction.'} Charges are counted as expenses; only principal reduces the loan.</p></div>}
               <div className="p-4 mt-2 bg-indigo-500/10 border border-indigo-500/20 rounded-xl">
                 <div className="flex justify-between items-end mb-2">
                   <p className="text-sm text-indigo-200">You are paying for:</p>
@@ -678,15 +637,14 @@ export default function Calendar() {
                 </div>
               </div>
 
-              <div className="flex gap-3 mt-6">
-                <button type="button" onClick={() => { if (payAccountId || payDate !== toIndiaDateInputValue()) { if (!window.confirm('Discard this payment form?')) return } bankPaymentRequestId.current = null; peerPaymentRequestId.current = null; setPayEmiData(null) }} className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold transition-colors">Cancel</button>
+              </div></div><div className="fm-footer">
+                <button type="button" onClick={() => { if (payFormDirty) { if (!window.confirm('Discard this payment form?')) return } bankPaymentRequestId.current = null; peerPaymentRequestId.current = null; setPayEmiData(null) }} className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-bold transition-colors">Cancel</button>
                 <button type="submit" disabled={isSubmitting} className="flex-1 flex justify-center py-3 bg-indigo-500 hover:bg-indigo-600 text-white rounded-xl font-bold transition-all shadow-[0_0_15px_rgba(99,102,241,0.3)] disabled:opacity-50">
                   {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Log Payment'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </FinancialModal>
       )}
       <InstallmentHistoryModal
         isOpen={Boolean(historyEmi)}

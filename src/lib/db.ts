@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import { redactPersistedOfflineError } from './offlineErrorMessages'
+import type { TransactionReference } from './transactionReferences'
 
 export interface CachedAccount {
   id: string
@@ -24,12 +25,24 @@ export interface LocalTransaction {
   description: string
   sync_status: 'pending' | 'synced' | 'failed'
   last_error?: string | null
+  /** Bounded Supabase response fields for owner-only troubleshooting in the offline queue. */
+  last_diagnostic?: {
+    status: number | null
+    statusText: string | null
+    code: string | null
+    message: string | null
+    details: string | null
+    hint: string | null
+  } | null
   last_attempt_at?: string | null
   created_at: string
+  /** Device queue time, independent of the chosen financial occurrence date. */
+  queued_at?: string
   obligation_id?: string | null // Preserved for the upcoming Debts phase!
   tagged_profile_id?: string | null
   contact_id?: string | null
   new_contact_name?: string | null
+  reference_tags?: TransactionReference[]
 }
 
 export class FinancialDatabase extends Dexie {

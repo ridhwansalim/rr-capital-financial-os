@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { aiProvider, providerRequest, providerText, parseReceiptResult, type AIConnection } from '../_shared/aiProviders.ts'
 import { readReceiptPayload } from "../_shared/receiptPayload.ts"
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!
@@ -11,6 +12,8 @@ const supabase = createClient(supabaseUrl, serviceRoleKey, {
 const allowedOrigins = new Set([
   "https://financial-os-orcin-ten.vercel.app",
   "http://localhost:5173",
+  "https://localhost",
+  "capacitor://localhost",
 ])
 
 function corsHeaders(origin: string | null): HeadersInit {
@@ -48,14 +51,6 @@ serve(async (req) => {
   const { data: { user }, error: authError } = await supabase.auth.getUser(bearer[1])
   if (authError || !user) return jsonResponse({ error: "Sign in to scan a receipt." }, 401, headers)
 
-  // Resolve this owner's key from Supabase Vault through a service_role-only RPC.
-  const { data: geminiApiKey, error: keyError } = await supabase.rpc("get_user_gemini_key", {
-    p_user_id: user.id,
-  })
-  if (keyError || typeof geminiApiKey !== "string" || !geminiApiKey.trim()) {
-    return jsonResponse({ error: "Add your Gemini API key in Settings to scan receipts." }, 409, headers)
-  }
-
   const parsed = await readReceiptPayload(req)
   if (!parsed.ok) {
     return jsonResponse({ error: parsed.status === 413
@@ -73,52 +68,28 @@ serve(async (req) => {
   }
   if (allowed !== true) return jsonResponse({ error: "Scan limit reached. Try again in a minute." }, 429, headers)
 
-  const prompt = "Read this receipt or invoice and extract the final total paid, a short 2-4 word vendor or purchase description, and transaction type. Use expense for purchases and income only for money received or a refund. Return the total as a number in the receipt's currency, rounded to two decimals. Do not guess: if the final total is not legible, return amount 0. Return only the requested JSON fields."
-
+  let connection: AIConnection
+  let secret: string | null
+  if (payload.connectionId) {
+    const result = await supabase.from('ai_connections').select('id,provider,label,model,auth_method,endpoint,supports_images,enabled,priority,reasoning_effort').eq('owner_id',user.id).eq('id',payload.connectionId).maybeSingle()
+    if(result.error || !result.data || !result.data.enabled) return jsonResponse({error:'AI connection unavailable.',code:'connection_unavailable'},409,headers)
+    connection=result.data as AIConnection
+    if(!connection.supports_images || aiProvider(connection.provider)?.family==='local')return jsonResponse({error:'Choose an image-capable cloud connection.',code:'unsupported'},409,headers)
+    const keyResult=await supabase.rpc('get_ai_connection_secret',{p_owner:user.id,p_connection:connection.id})
+    secret=keyResult.error?null:keyResult.data
+  } else {
+    const keyResult=await supabase.rpc('get_user_gemini_key',{p_user_id:user.id})
+    secret=keyResult.error?null:keyResult.data
+    connection={id:'legacy',provider:'gemini',label:'Gemini',model:'gemini-3.8-flash',auth_method:'api_key',endpoint:null,supports_images:true,enabled:true,priority:0}
+  }
+  if(typeof secret!=='string'||!secret.trim())return jsonResponse({error:'Connect an AI in Settings to scan receipts.',code:'connection_unavailable'},409,headers)
   try {
-    const geminiResponse = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": geminiApiKey.trim() },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: payload.mimeType, data: payload.imageBase64 } }] }],
-          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 128 },
-        }),
-        signal: AbortSignal.timeout(25_000),
-      },
-    )
-
-    if (!geminiResponse.ok) {
-      console.error("Gemini receipt scan failed", geminiResponse.status)
-      return jsonResponse({ error: geminiResponse.status === 429
-        ? "Receipt scanning is busy. Try again shortly."
-        : "Receipt scanning failed. Please try again." }, geminiResponse.status === 429 ? 429 : 502, headers)
-    }
-
-    const result = await geminiResponse.json()
-    const responseText = result?.candidates?.[0]?.content?.parts
-      ?.map((part: { text?: unknown }) => typeof part.text === "string" ? part.text : "")
-      .join("")
-    if (typeof responseText !== "string") return jsonResponse({ error: "Receipt details could not be read." }, 422, headers)
-
-    let extracted: { amount?: unknown; description?: unknown; type?: unknown }
-    try {
-      extracted = JSON.parse(responseText)
-    } catch {
-      return jsonResponse({ error: "Receipt details could not be read." }, 422, headers)
-    }
-
-    const amount = typeof extracted.amount === "number" ? Math.round(extracted.amount * 100) / 100 : 0
-    const description = typeof extracted.description === "string" ? extracted.description.trim().slice(0, 120) : ""
-    const type = extracted.type === "income" ? "income" : extracted.type === "expense" ? "expense" : null
-    if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000_000 || !description || !type) {
-      return jsonResponse({ error: "The receipt total could not be read. Enter it manually or try a clearer image." }, 422, headers)
-    }
-
-    return jsonResponse({ amount, description, type }, 200, headers)
-  } catch (error) {
-    console.error("Receipt scan request failed", error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network")
-    return jsonResponse({ error: "Receipt scanning failed. Please try again." }, 502, headers)
+    const request=providerRequest(connection,secret.trim(),payload)
+    const response=await fetch(request.url,{method:'POST',headers:request.headers,body:JSON.stringify(request.body),signal:AbortSignal.timeout(14_000),redirect:'error'})
+    if(!response.ok)return jsonResponse({error:'This AI is unavailable. Trying the next connection.',code:'provider_failed'},502,headers)
+    const result=parseReceiptResult(providerText(connection.provider,await response.json()))
+    return jsonResponse({...result,connection:{id:connection.id,label:connection.label,provider:connection.provider}},200,headers)
+  } catch {
+    return jsonResponse({error:'This AI could not read the receipt. Trying the next connection.',code:'provider_failed'},502,headers)
   }
 })

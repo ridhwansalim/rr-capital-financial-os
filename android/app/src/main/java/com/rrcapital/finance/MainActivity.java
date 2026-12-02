@@ -8,6 +8,7 @@ import android.webkit.WebView;
 
 public class MainActivity extends BridgeActivity {
     private static final int LEGACY_SERVICE_WORKER_REFRESH_ATTEMPTS = 40;
+    private int actionRouteGeneration = 0;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -65,7 +66,7 @@ public class MainActivity extends BridgeActivity {
             && data.getPath() != null;
         String path = fromRRActionUrl ? data.getPath() : null;
         String webRoute = intent.getBooleanExtra("openPending", false)
-            || ("app".equals(data == null ? null : data.getHost()) && path != null && path.startsWith("/pending-transactions")) ? "/settings?review=pending"
+            || ("app".equals(data == null ? null : data.getHost()) && path != null && path.startsWith("/pending-transactions")) ? "/notifications?review=pending"
             : "action".equals(data == null ? null : data.getHost()) && "/dashboard".equals(path) ? "/"
             : "action".equals(data == null ? null : data.getHost()) && "/add-transaction".equals(path) ? "/?widgetAction=expense"
             : "action".equals(data == null ? null : data.getHost()) && "/split-bill".equals(path) ? "/?widgetAction=split"
@@ -75,12 +76,24 @@ public class MainActivity extends BridgeActivity {
             : null;
         if (webRoute == null) return;
         if (bridge == null || bridge.getWebView() == null) return;
-        WebView webView = bridge.getWebView();
-        // This also handles explicit widget PendingIntents after Android cold-starts the Activity.
         String safeRoute = webRoute.replace("'", "");
-        webView.postDelayed(() -> webView.evaluateJavascript("window.location.replace('" + safeRoute + "')", null), 500);
+        // Cold starts must finish loading the bundled React document before navigation.
+        navigateToActionWhenReady(safeRoute, 40, ++actionRouteGeneration);
         intent.removeExtra("openPending");
         intent.setData(null);
+    }
+
+    private void navigateToActionWhenReady(String route, int attempts, int requestGeneration) {
+        if (attempts <= 0 || requestGeneration != actionRouteGeneration || bridge == null || bridge.getWebView() == null) return;
+        WebView webView = bridge.getWebView();
+        webView.evaluateJavascript("document.readyState === 'complete' && !!document.querySelector('#root > *')", ready -> {
+            if (requestGeneration != actionRouteGeneration) return;
+            if ("true".equals(ready)) {
+                webView.evaluateJavascript("window.location.replace('" + route + "')", null);
+            } else {
+                webView.postDelayed(() -> navigateToActionWhenReady(route, attempts - 1, requestGeneration), 250);
+            }
+        });
     }
 
     @Override

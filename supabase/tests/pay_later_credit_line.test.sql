@@ -1,4 +1,4 @@
-SELECT plan(6);
+SELECT plan(7);
 BEGIN;
 INSERT INTO auth.users(id, email, raw_user_meta_data) VALUES
   ('00000000-0000-4000-a000-000000000419', 'pay-later@example.invalid', '{}');
@@ -46,31 +46,27 @@ BEGIN
   PERFORM public.post_ledger_transaction(
     gen_random_uuid(), '10000000-0000-4000-a000-000000000420', NULL,
     80, 0, 'Synthetic card purchase', (current_date - 2)::timestamptz + interval '12 hours');
+  -- Interest/fees may exceed the configured limit while still matching the
+  -- bank statement exactly.
+  PERFORM public.post_ledger_transaction(
+    gen_random_uuid(), '10000000-0000-4000-a000-000000000420', NULL,
+    19.50, 1.50, 'Over-limit card interest and fee', statement_timestamp());
   PERFORM public.post_ledger_transaction(
     gen_random_uuid(), '10000000-0000-4000-a000-000000000421', NULL,
     125, 0, 'Synthetic Pay Later purchase', statement_timestamp());
-
-  BEGIN
-    PERFORM public.post_ledger_transaction(gen_random_uuid(),
-      '10000000-0000-4000-a000-000000000420', NULL, 21, 0,
-      'Over limit card purchase', statement_timestamp());
-    RAISE EXCEPTION 'Credit-card purchase above the approved line succeeded';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
-  END;
-
-  BEGIN
-    PERFORM public.post_ledger_transaction(gen_random_uuid(),
-      '10000000-0000-4000-a000-000000000421', NULL, 46, 0,
-      'Over limit Pay Later purchase', statement_timestamp());
-    RAISE EXCEPTION 'Pay Later purchase above the approved line succeeded';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
-  END;
+  PERFORM public.post_ledger_transaction(gen_random_uuid(),
+    '10000000-0000-4000-a000-000000000421', NULL, 46, 0,
+    'Over-limit Pay Later purchase', statement_timestamp());
+  IF (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000420') <> -101
+     OR (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000421') <> -201 THEN
+    RAISE EXCEPTION 'A card fee or Pay Later purchase was blocked at the configured credit threshold';
+  END IF;
 
   BEGIN
     UPDATE public.accounts SET credit_limit = 70
      WHERE id = '10000000-0000-4000-a000-000000000420';
     RAISE EXCEPTION 'Credit limit was lowered below existing debt';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  EXCEPTION WHEN check_violation OR invalid_parameter_value THEN NULL;
   END;
 
   PERFORM public.post_ledger_transaction(
@@ -78,9 +74,8 @@ BEGIN
     '10000000-0000-4000-a000-000000000421', 55, 0,
     'Synthetic Pay Later repayment', statement_timestamp());
 
-  -- The original card purchase peaked at 80, but a later repayment makes its
-  -- present outstanding balance 30. The approved limit still cannot be
-  -- reduced below the historical peak.
+  -- The card has exceeded its limit after charges and interest. Lowering the
+  -- configured limit below its dated peak remains guarded independently.
   PERFORM public.post_ledger_transaction(
     gen_random_uuid(), '10000000-0000-4000-a000-000000000419', '10000000-0000-4000-a000-000000000420', 50, 0,
     'Synthetic partial card repayment', (current_date - 1)::timestamptz + interval '12 hours');
@@ -90,7 +85,7 @@ BEGIN
     RAISE EXCEPTION 'Credit limit was lowered below its historical peak';
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
-  UPDATE public.accounts SET credit_limit = 85
+  UPDATE public.accounts SET credit_limit = 110
    WHERE id = '10000000-0000-4000-a000-000000000420';
 
   BEGIN
@@ -100,62 +95,57 @@ BEGIN
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
 
-  -- A later card credit can make the current net balance look safe while an
-  -- earlier backdated purchase would have exceeded the limit when it posted.
+  -- Over-limit statement entries remain recordable in backdated history.
   PERFORM public.post_ledger_transaction(
     gen_random_uuid(), '10000000-0000-4000-a000-000000000426',
     '10000000-0000-4000-a000-000000000425', 100, 0,
     'Synthetic later card credit', (current_date - 1)::timestamptz + interval '12 hours');
-  BEGIN
-    PERFORM public.post_ledger_transaction(
-      gen_random_uuid(), '10000000-0000-4000-a000-000000000425', NULL,
-      150, 0, 'Synthetic over-limit historical purchase',
-      (current_date - 2)::timestamptz + interval '12 hours');
-    RAISE EXCEPTION 'Backdated purchase exceeded the credit limit before a later card credit';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
-  END;
+  PERFORM public.post_ledger_transaction(
+    gen_random_uuid(), '10000000-0000-4000-a000-000000000425', NULL,
+    150, 0, 'Synthetic over-limit historical purchase',
+    (current_date - 2)::timestamptz + interval '12 hours');
 
-  -- Equal timestamps must conservatively process a card purchase before a
-  -- repayment/credit. Otherwise summing the two events could hide the peak.
+  -- Both sides of a same-time card entry remain valid ledger history even
+  -- when their intermediate ordering crosses the configured threshold.
   PERFORM public.post_ledger_transaction(
     gen_random_uuid(), '10000000-0000-4000-a000-000000000428',
     '10000000-0000-4000-a000-000000000427', 40, 0,
     'Synthetic same-time card credit', v_same_timestamp);
-  BEGIN
-    PERFORM public.post_ledger_transaction(
-      gen_random_uuid(), '10000000-0000-4000-a000-000000000427', NULL,
-      120, 0, 'Synthetic same-time over-limit purchase', v_same_timestamp);
-    RAISE EXCEPTION 'Same-time card credit masked an over-limit purchase';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
-  END;
+  PERFORM public.post_ledger_transaction(
+    gen_random_uuid(), '10000000-0000-4000-a000-000000000427', NULL,
+    120, 0, 'Synthetic same-time over-limit purchase', v_same_timestamp);
 
   BEGIN
     INSERT INTO public.accounts(owner_id, name, type, credit_limit, opening_date)
     VALUES ('00000000-0000-4000-a000-000000000419', 'Unconfigured card', 'credit_card', 0, current_date);
     RAISE EXCEPTION 'A credit line without a limit was accepted';
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  EXCEPTION WHEN check_violation OR invalid_parameter_value THEN NULL;
   END;
 
   IF (SELECT balance FROM public.account_balances
        WHERE id = '10000000-0000-4000-a000-000000000419') <> 895
      OR (SELECT balance FROM public.account_balances
-          WHERE id = '10000000-0000-4000-a000-000000000420') <> -30
+          WHERE id = '10000000-0000-4000-a000-000000000420') <> -51
      OR (SELECT balance FROM public.account_balances
-          WHERE id = '10000000-0000-4000-a000-000000000421') <> -100 THEN
+          WHERE id = '10000000-0000-4000-a000-000000000421') <> -146 THEN
     RAISE EXCEPTION 'Credit-card and Pay Later balances did not use the expected sign convention';
   END IF;
   IF (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000424') <> 375 THEN
     RAISE EXCEPTION 'A Pay Later purchase changed Cash in Hand';
   END IF;
-  IF (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000425') <> 100
+  IF (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000425') <> -50
      OR (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000426') <> 400 THEN
-    RAISE EXCEPTION 'Rejected historical credit-line purchase changed ledger balances';
+    RAISE EXCEPTION 'Historical over-limit purchase or its matching funding changed ledger balances incorrectly';
+  END IF;
+  IF (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000427') <> -80
+     OR (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000428') <> 460 THEN
+    RAISE EXCEPTION 'Same-time over-limit charge and card credit were not both recorded';
   END IF;
 
   PERFORM public.pay_bank_emi(gen_random_uuid(), '20000000-0000-4000-a000-000000000419',
     '10000000-0000-4000-a000-000000000419', 1, statement_timestamp());
   IF (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000419') <> 870
-     OR (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000421') <> -75
+     OR (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000421') <> -121
      OR (SELECT balance FROM public.account_balances WHERE id = '10000000-0000-4000-a000-000000000424') <> 375
      OR (SELECT to_account_id FROM public.transactions WHERE description LIKE 'Bank EMI Installment: Pay Later purchase EMI%') <> '10000000-0000-4000-a000-000000000421' THEN
     RAISE EXCEPTION 'Linked Pay Later EMI did not reduce the credit balance as a transfer';
@@ -163,10 +153,11 @@ BEGIN
 END $$;
 RESET ROLE;
 ROLLBACK;
-SELECT pass('credit-line purchases respect limits, repayments reduce Pay Later debt, and failed writes are atomic');
-SELECT pass('backdated credit-line purchases cannot exceed the historical limit even when later credits offset them');
+SELECT pass('card interest and fees, plus Pay Later entries, post above configured limits');
+SELECT pass('backdated over-limit credit-line entries remain recorded when later credits offset them');
 SELECT pass('approved limits cannot be reduced below a previously reached historical balance');
-SELECT pass('same-timestamp card credits cannot mask an over-limit purchase');
+SELECT pass('same-timestamp credits and over-limit card charges are both recorded');
+SELECT pass('credit limit remains available as a utilization threshold, not a transaction rejection');
 SELECT pass('accounts with ledger history cannot change type and bypass credit-line enforcement');
 SELECT ok(EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'private'
   AND tablename = 'emi_bank_action_requests'

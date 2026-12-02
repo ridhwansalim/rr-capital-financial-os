@@ -10,19 +10,25 @@ export function offlineRejectionMessage(code: string | null | undefined): string
   if (code === '42501') {
     return 'The server blocked this entry. Check the selected account, sign-in, and balance on the transaction date before entering it again.'
   }
-  if (code?.startsWith('PGRST2')) {
+  if (code === 'AUTH_REQUIRED' || code === 'PGRST301' || code === '28000') {
+    return 'Your sign-in expired. Sign in again, then retry this saved entry.'
+  }
+  if (code?.startsWith('PGRST')) {
     return 'The app and server schema may be out of date. Refresh the app, then retry this entry.'
   }
   return 'The server rejected this entry. Review it and enter it again if needed.'
 }
 
-export const OFFLINE_RETRY_MESSAGE = 'Connection or server issue. This entry remains safely queued and will retry with the same request ID.'
+export const OFFLINE_RETRY_MESSAGE = 'Supabase did not return a response. This entry remains queued and will retry with the same request ID.'
 
 export type OfflineStatusRecord = { sync_status: string; last_error?: string | null }
 
 export function safePersistedOfflineMessage(syncStatus: string, lastError?: string | null): string | null {
   if (!lastError) return null
-  return syncStatus === 'failed' ? offlineRejectionMessage(null) : OFFLINE_RETRY_MESSAGE
+  if (syncStatus === 'failed') return offlineRejectionMessage(null)
+  if (lastError.startsWith('Sign-in expired.')) return 'Sign in again to sync this saved entry.'
+  if (lastError.startsWith('Supabase responded with')) return 'Supabase returned an error. This entry remains queued and will retry safely.'
+  return OFFLINE_RETRY_MESSAGE
 }
 
 /** Convert both new and legacy persisted diagnostics to fixed safe copy. */

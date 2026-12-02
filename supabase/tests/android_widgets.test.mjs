@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { calculateWidgetMonthlyCommitments, calculateWidgetNetFlow30Day } from '../../src/lib/dashboardWidgetMath.ts'
+
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('widget monthly commitments include only this month’s unpaid owner debits', () => {
   const chittis = [
@@ -29,4 +32,32 @@ test('widget 30-day net flow uses India-day boundaries, excludes transfers and i
   ]
 
   assert.equal(calculateWidgetNetFlow30Day('2026-10-05', rows), 7995)
+})
+
+test('native widgets mask and clear financial snapshots while app lock is enabled', () => {
+  const plugin = read('../../android/app/src/main/java/com/rrcapital/finance/DashboardWidgetPlugin.java')
+  const glance = read('../../android/app/src/main/java/com/rrcapital/finance/QuickGlanceWidgetProvider.java')
+  const expanded = read('../../android/app/src/main/java/com/rrcapital/finance/QuickActionsWidgetProvider.java')
+  assert.match(plugin, /signedIn && !privacyProtected/)
+  assert.match(plugin, /remove\("net_worth"\).*remove\("available_balance"\)/s)
+  assert.match(glance, /privacyProtected \? "Open app to view"/)
+  assert.match(expanded, /privacyProtected \? "Open app to view"/)
+})
+
+test('both native widgets expose expense and Spotlight actions with immutable PendingIntents', () => {
+  const glanceProvider = read('../../android/app/src/main/java/com/rrcapital/finance/QuickGlanceWidgetProvider.java')
+  const actionsProvider = read('../../android/app/src/main/java/com/rrcapital/finance/QuickActionsWidgetProvider.java')
+  const glanceLayout = read('../../android/app/src/main/res/layout/widget_quick_glance.xml')
+  const expandedLayout = read('../../android/app/src/main/res/layout/widget_expanded.xml')
+  const mainActivity = read('../../android/app/src/main/java/com/rrcapital/finance/MainActivity.java')
+  const layout = read('../../src/components/Layout.tsx')
+  assert.match(glanceLayout, /widget_glance_expense/)
+  assert.match(glanceLayout, /widget_glance_spotlight/)
+  assert.match(expandedLayout, /widget_spotlight/)
+  assert.match(expandedLayout, /widget_available_balance/)
+  assert.doesNotMatch(expandedLayout, /layout_height="0dp"/, 'the compact widget uses fixed row heights')
+  assert.match(glanceProvider, /FLAG_UPDATE_CURRENT \| PendingIntent\.FLAG_IMMUTABLE/)
+  assert.match(actionsProvider, /FLAG_UPDATE_CURRENT \| PendingIntent\.FLAG_IMMUTABLE/)
+  assert.match(mainActivity, /"\/spotlight"\.equals\(path\).*widgetAction=spotlight/)
+  assert.match(layout, /widgetAction === 'spotlight'.*setSearchOpen\(true\)/s)
 })
