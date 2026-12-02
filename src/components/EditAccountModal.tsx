@@ -38,6 +38,7 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
   const [openingBalance, setOpeningBalance] = useState('')
   const [openingDate, setOpeningDate] = useState('')
   const [adjustment, setAdjustment] = useState('')
+  const [openingCorrection, setOpeningCorrection] = useState('')
   const [statementDay, setStatementDay] = useState('')
   const [dueDay, setDueDay] = useState('')
   const [notes, setNotes] = useState('')
@@ -57,7 +58,14 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
   const [ledgerCheckComplete, setLedgerCheckComplete] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false)
-  const dirty = useMemo(() => Boolean(account && (JSON.stringify(loanTerms)!==JSON.stringify(loanTermsDraft(account)) || name !== account.name || type !== account.type || institution !== (account.institution || '') || cardNetwork !== (account.card_network || '') || lastFour !== (account.last_four || '') || creditLimit !== String(account.credit_limit || '') || statementDay !== String(account.statement_day || '') || dueDay !== String(account.due_day || '') || notes !== (account.notes || '') || creditGroupId !== (account.credit_limit_group_id || '') || isJointAccount !== Boolean(account.secondary_owner_id) || secondaryOwnerId !== (account.secondary_owner_id || '') || Boolean(linkCreditAccountId) || adjustment !== '' || (!hasLedgerHistory && (openingBalance !== String((isCreditType(account.type) || account.type === 'loan') ? Math.abs(account.opening_balance || 0) : account.opening_balance || 0) || openingDate !== (account.opening_date || ''))))), [loanTerms,account,name,type,institution,cardNetwork,lastFour,creditLimit,statementDay,dueDay,notes,creditGroupId,isJointAccount,secondaryOwnerId,linkCreditAccountId,adjustment,hasLedgerHistory,openingBalance,openingDate])
+  const [historyDeleteName, setHistoryDeleteName] = useState('')
+  // With ledger history the starting balance is locked; a typed value becomes a correction entry for the difference.
+  const openingCorrectionDelta = useMemo(() => {
+    if (!account || !hasLedgerHistory || !openingCorrection.trim()) return 0
+    try { return Math.round((openingBalanceForAccountType(openingCorrection, type) - Number(account.opening_balance || 0)) * 100) / 100 }
+    catch { return Number.NaN }
+  }, [account, hasLedgerHistory, openingCorrection, type])
+  const dirty = useMemo(() => Boolean(account && (JSON.stringify(loanTerms)!==JSON.stringify(loanTermsDraft(account)) || name !== account.name || type !== account.type || institution !== (account.institution || '') || cardNetwork !== (account.card_network || '') || lastFour !== (account.last_four || '') || creditLimit !== String(account.credit_limit || '') || statementDay !== String(account.statement_day || '') || dueDay !== String(account.due_day || '') || notes !== (account.notes || '') || creditGroupId !== (account.credit_limit_group_id || '') || isJointAccount !== Boolean(account.secondary_owner_id) || secondaryOwnerId !== (account.secondary_owner_id || '') || Boolean(linkCreditAccountId) || adjustment !== '' || openingCorrection !== '' || (!hasLedgerHistory && (openingBalance !== String((isCreditType(account.type) || account.type === 'loan') ? Math.abs(account.opening_balance || 0) : account.opening_balance || 0) || openingDate !== (account.opening_date || ''))))), [loanTerms,account,name,type,institution,cardNetwork,lastFour,creditLimit,statementDay,dueDay,notes,creditGroupId,isJointAccount,secondaryOwnerId,linkCreditAccountId,adjustment,openingCorrection,hasLedgerHistory,openingBalance,openingDate])
   useModalBack(isOpen, onClose, dirty, 'Discard your account changes and close the dialog?')
 
   useEffect(() => {
@@ -73,7 +81,7 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
     setLoanTerms(loanTermsDraft(account))
     setCreditLimit(String(account.credit_limit || '')); setOpeningBalance(String((isCreditType(account.type) || account.type === 'loan') ? Math.abs(account.opening_balance || 0) : account.opening_balance || 0)); setOpeningDate(account.opening_date || '')
     setStatementDay(String(account.statement_day || '')); setDueDay(String(account.due_day || '')); setNotes(account.notes || '')
-    setCreditGroupId(account.credit_limit_group_id || ''); setLinkCreditAccountId(''); setAdjustment(''); setIsConfirmingDelete(false)
+    setCreditGroupId(account.credit_limit_group_id || ''); setLinkCreditAccountId(''); setAdjustment(''); setOpeningCorrection(''); setIsConfirmingDelete(false); setHistoryDeleteName('')
     setNewGroupName(''); setMemberSearch(''); setMemberResults([])
     setIsJointAccount(Boolean(account.secondary_owner_id)); setSecondaryOwnerId(account.secondary_owner_id || ''); setSecondaryOwnerLabel('')
     setLedgerCheckComplete(false)
@@ -129,7 +137,7 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
   }
 
   const handleUpdate = async (event: FormEvent) => {
-    event.preventDefault(); if (!account || !ledgerCheckComplete) return
+    event.preventDefault(); if (!account || !ledgerCheckComplete || Number.isNaN(openingCorrectionDelta)) return
     setIsSubmitting(true)
     try {
       const { data: { user } } = await supabase.auth.getUser()
@@ -157,7 +165,7 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
         p_due_day:dueDay ? Number(dueDay) : null, p_notes:notes.trim() || null,
         p_opening_balance:!hasLedgerHistory ? openingBalanceForAccountType(openingBalance,type) : Number(account.opening_balance || 0),
         p_opening_date:!hasLedgerHistory && openingDate ? openingDate : account.opening_date || null,
-        p_adjustment:Number(adjustment || 0), p_link_credit_account_id:linkCreditAccountId || null,
+        p_adjustment:Math.round((Number(adjustment || 0) + (Number.isFinite(openingCorrectionDelta) ? openingCorrectionDelta : 0)) * 100) / 100, p_link_credit_account_id:linkCreditAccountId || null,
         p_secondary_owner_id:isJointAccount ? secondaryOwnerId : null,
       }
       const { error: updateError } = type === 'loan'
@@ -185,15 +193,20 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
   }
 
   const handleDelete = async () => {
-    if (!account) return
-    if (!ledgerCheckComplete || hasLedgerHistory) {
+    if (!account || !ledgerCheckComplete) {
       setIsConfirmingDelete(false)
       return
     }
     setIsSubmitting(true)
     try {
-      const { error } = await supabase.from('accounts').delete().eq('id',account.id)
-      if (error) throw error
+      if (hasLedgerHistory) {
+        // Server checks the typed name and refuses shared or cross-user links; nothing is removed on refusal.
+        const { error } = await supabase.rpc('delete_account_with_history', { p_account_id: account.id, p_confirm_name: historyDeleteName })
+        if (error) throw error
+      } else {
+        const { error } = await supabase.from('accounts').delete().eq('id',account.id)
+        if (error) throw error
+      }
       handleClose(true); onSuccess()
     } catch (error) { alert(safeCaughtErrorMessage(error,'Could not delete this account. Linked financial history is preserved.')); setIsConfirmingDelete(false) }
     finally { setIsSubmitting(false) }
@@ -211,11 +224,14 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
       {isConfirmingDelete ? <>
         <div className="account-create-body account-edit-confirm">
           <AlertTriangle size={32} /><h3>Delete this account?</h3>
-          <p>Accounts with linked financial history cannot be deleted.</p>
+          {hasLedgerHistory ? <>
+            <p>This permanently removes <strong>{account?.name}</strong> and every ledger entry on it. Transfers with other accounts are removed from both sides, which changes those accounts' balances. This cannot be undone.</p>
+            <label className="account-create-field"><span>Type the account name to confirm</span><input type="text" value={historyDeleteName} onChange={event => setHistoryDeleteName(event.target.value)} disabled={isSubmitting} autoComplete="off" /></label>
+          </> : <p>Accounts with linked financial history cannot be deleted.</p>}
         </div>
         <footer className="account-create-footer account-edit-footer">
           <button type="button" disabled={isSubmitting} onClick={() => setIsConfirmingDelete(false)} className="account-edit-cancel">Cancel</button>
-          <button type="button" onClick={() => void handleDelete()} disabled={isSubmitting} className="account-edit-confirm-delete">{isSubmitting ? <Loader2 size={19} className="animate-spin" /> : 'Delete account'}</button>
+          <button type="button" onClick={() => void handleDelete()} disabled={isSubmitting || (hasLedgerHistory && historyDeleteName.trim() !== (account?.name || '').trim())} className="account-edit-confirm-delete">{isSubmitting ? <Loader2 size={19} className="animate-spin" /> : 'Delete account'}</button>
         </footer>
       </> : <>
         <form id="edit-account-form" onSubmit={event => void handleUpdate(event)} className="account-create-body">
@@ -231,6 +247,8 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
               <Field label="Start tracking from" type="date" max={toIndiaDateInputValue()} value={openingDate} onChange={setOpeningDate} disabled={isSubmitting} />
             </> : <>
               <div className="account-create-field"><span>Current balance</span><output className="account-edit-balance">{formatINR(account.balance)}</output></div>
+              <label data-fm-motion="account-field" className="account-create-field"><span>Correct starting balance to</span><span className="account-create-money"><IndianRupee size={15} /><input type="number" step="0.01" value={openingCorrection} disabled={!ledgerCheckComplete || isSubmitting} onChange={event => setOpeningCorrection(event.target.value)} placeholder={account.opening_balance ? formatINR(Math.abs(account.opening_balance)) : 'Starting balance'} aria-describedby="account-opening-correction-help" /></span></label>
+              <p id="account-opening-correction-help" className={openingCorrection.trim() ? 'account-edit-help' : 'sr-only'}>{Number.isNaN(openingCorrectionDelta) ? 'Enter a valid starting balance.' : `Posts a correction of ${formatINR(openingCorrectionDelta)} as a dated ledger entry; existing transactions stay unchanged.`}</p>
               <label data-fm-motion="account-field" className="account-create-field"><span>Current balance adjustment</span><span className="account-create-money"><IndianRupee size={15} /><input type="number" step="0.01" value={adjustment} disabled={!ledgerCheckComplete || isSubmitting} onChange={event => setAdjustment(event.target.value)} placeholder="+ / -" aria-describedby="account-adjustment-help" /></span></label>
             </>}
             <ModalPresence animate={ledgerCheckComplete} show={credit} className="account-motion-pair">
@@ -282,7 +300,7 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
         </form>
         <footer className="account-create-footer account-edit-footer">
           <button type="submit" form="edit-account-form" disabled={isSubmitting || !ledgerCheckComplete}>{isSubmitting ? <><Loader2 size={19} className="animate-spin" />Saving...</> : 'Save account'}</button>
-          <button type="button" onClick={()=>setIsConfirmingDelete(true)} disabled={isSubmitting || !ledgerCheckComplete || hasLedgerHistory} aria-label={hasLedgerHistory ? 'Used in ledger' : 'Delete account'} title={hasLedgerHistory ? 'Accounts with linked transactions cannot be deleted.' : !ledgerCheckComplete ? 'Checking linked transactions.' : 'Delete account'} className="account-edit-delete"><Trash2 size={18} /></button>
+          <button type="button" onClick={()=>setIsConfirmingDelete(true)} disabled={isSubmitting || !ledgerCheckComplete} aria-label="Delete account" title={hasLedgerHistory ? 'Delete the account and its ledger history (type the name to confirm).' : !ledgerCheckComplete ? 'Checking linked transactions.' : 'Delete account'} className="account-edit-delete"><Trash2 size={18} /></button>
         </footer>
       </>}
     </ModalSelectionMotion></div>

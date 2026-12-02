@@ -1,7 +1,7 @@
 import { cacheColorLuminance, createContrastScheduler } from '../lib/contrastPerformance'
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, CreditCard, Users, Settings, Bell, Wifi, WifiOff, Menu } from 'lucide-react'
+import { Plus, CreditCard, Users, Wallet, Settings, Bell, Wifi, WifiOff, Menu } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import type { TransactionDraft } from './TransactionModal'
 import { useOptionalFeatures } from '../lib/optionalFeatures'
@@ -27,6 +27,7 @@ import { LAUNCHER_ICON_CHANGE_EVENT, LAUNCHER_ICON_PATHS, type LauncherIconId } 
 const TransactionModal = lazy(() => import('./TransactionModal'))
 const AddDebtModal = lazy(() => import('./AddDebtModal'))
 const SplitExpenseModal = lazy(() => import('./SplitExpenseModal'))
+const GroupedPaymentModal = lazy(() => import('./GroupedPaymentModal'))
 
 const routePrefetchers: Record<string, () => Promise<unknown>> = {
   '/': () => import('../screens/Dashboard'), '/ledger': () => import('../screens/Ledger'), '/calendar': () => import('../screens/Calendar'),
@@ -45,6 +46,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [isTxModalOpen, setIsTxModalOpen] = useState(false)
   const [isDebtModalOpen, setIsDebtModalOpen] = useState(false)
   const [isSplitModalOpen, setIsSplitModalOpen] = useState(false)
+  const [isGroupedPaymentOpen, setIsGroupedPaymentOpen] = useState(false)
   const [sharedFile, setSharedFile] = useState<File | null>(null)
   const [isAboutOpen, setIsAboutOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -179,6 +181,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const openTransaction = () => { setIsTxModalOpen(true); setIsFabOpen(false) }
   const openDebt = () => { setIsDebtModalOpen(true); setIsFabOpen(false) }
   const openSplit = () => { setIsSplitModalOpen(true); setIsFabOpen(false) }
+  const openGroupedPayment = () => { setIsGroupedPaymentOpen(true); setIsFabOpen(false) }
 
   useEffect(() => {
     if (!routeNotice) return
@@ -238,7 +241,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   }, [location.pathname, location.search, location.state, navigate])
 
   useEffect(() => {
-    const modalOpen = isTxModalOpen || isDebtModalOpen || isSplitModalOpen
+    const modalOpen = isTxModalOpen || isDebtModalOpen || isSplitModalOpen || isGroupedPaymentOpen
     if (modalOpen && !modalHistoryRef.current) {
       window.history.pushState({ ...(window.history.state || {}), rrModalOpen: true }, '', window.location.href)
       modalHistoryRef.current = true
@@ -260,7 +263,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     }
     window.addEventListener('popstate', closeOnBack)
     return () => window.removeEventListener('popstate', closeOnBack)
-  }, [isTxModalOpen, isDebtModalOpen, isSplitModalOpen])
+  }, [isTxModalOpen, isDebtModalOpen, isSplitModalOpen, isGroupedPaymentOpen])
 
   useEffect(() => { setIsFabOpen(false) }, [location.pathname])
 
@@ -347,6 +350,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <button type="button" tabIndex={isFabOpen ? 0 : -1} disabled={!isFabOpen} onClick={openTransaction} className="flex min-h-12 items-center gap-3 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 text-sm font-medium text-[var(--ink)] shadow-xl"><span>Transaction</span><span className="rounded-full bg-[var(--brand-primary)] p-2 text-white"><CreditCard className="h-4 w-4" /></span></button>
             <button type="button" tabIndex={isFabOpen ? 0 : -1} disabled={!isFabOpen} onClick={openDebt} className="flex min-h-12 items-center gap-3 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 text-sm font-medium text-[var(--ink)] shadow-xl"><span>Debt / IOU</span><span className="rounded-full bg-emerald-600 p-2 text-white"><Users className="h-4 w-4" /></span></button>
             <button type="button" tabIndex={isFabOpen ? 0 : -1} disabled={!isFabOpen} onClick={openSplit} className="flex min-h-12 items-center gap-3 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 text-sm font-medium text-[var(--ink)] shadow-xl"><span>Split a Bill</span><span className="rounded-full bg-violet-600 p-2 text-white"><Users className="h-4 w-4" /></span></button>
+            <button type="button" tabIndex={isFabOpen ? 0 : -1} disabled={!isFabOpen} onClick={openGroupedPayment} className="flex min-h-12 items-center gap-3 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 text-sm font-medium text-[var(--ink)] shadow-xl"><span>Pay from Accounts</span><span className="rounded-full bg-emerald-600 p-2 text-white"><Wallet className="h-4 w-4" /></span></button>
           </div>
           <button ref={desktopFabRef} type="button" data-contrast={fabContrast} aria-label={isFabOpen ? 'Close add menu' : 'Open add menu'} aria-expanded={isFabOpen} onClick={() => setIsFabOpen(value => !value)} className={`app-desktop-fab app-glass-fab grid h-11 w-11 place-items-center rounded-full transition duration-200 hover:-translate-y-0.5 active:scale-95 ${isFabOpen ? 'is-open' : ''}`}><Plus className="app-fab-icon relative z-[1] h-5 w-5" /></button>
         </div>,
@@ -381,12 +385,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <button type="button" tabIndex={isFabOpen ? 0 : -1} disabled={!isFabOpen} onClick={openTransaction} className="flex items-center gap-3 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 py-2 text-[var(--ink)] shadow-xl"><span className="text-sm font-medium">Transaction</span><span className="rounded-full bg-[var(--brand-primary)] p-2 text-[#fff]"><CreditCard className="h-4 w-4" /></span></button>
         <button type="button" tabIndex={isFabOpen ? 0 : -1} disabled={!isFabOpen} onClick={openDebt} className="flex items-center gap-3 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 py-2 text-[var(--ink)] shadow-xl"><span className="text-sm font-medium">Add Debt / IOU</span><span className="rounded-full bg-emerald-600 p-2 text-[#fff]"><Users className="h-4 w-4" /></span></button>
         <button type="button" tabIndex={isFabOpen ? 0 : -1} disabled={!isFabOpen} onClick={openSplit} className="flex items-center gap-3 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 py-2 text-[var(--ink)] shadow-xl"><span className="text-sm font-medium">Split a Bill</span><span className="rounded-full bg-violet-600 p-2 text-[#fff]"><Users className="h-4 w-4" /></span></button>
+        <button type="button" tabIndex={isFabOpen ? 0 : -1} disabled={!isFabOpen} onClick={openGroupedPayment} className="flex items-center gap-3 rounded-full border border-[var(--line)] bg-[var(--app-panel-strong)] px-4 py-2 text-[var(--ink)] shadow-xl"><span className="text-sm font-medium">Pay from Accounts</span><span className="rounded-full bg-emerald-600 p-2 text-[#fff]"><Wallet className="h-4 w-4" /></span></button>
       </div>
 
       <Suspense fallback={<div className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-4" role="status" aria-live="polite"><div className="surface-panel rounded-2xl px-5 py-4 text-sm text-[var(--muted)]">Opening form…</div></div>}>
         {isTxModalOpen && <TransactionModal isOpen onClose={() => { setIsTxModalOpen(false); setSharedFile(null); setTransactionDraft(null) }} initialFile={sharedFile} initialDraft={transactionDraft} />}
         {isDebtModalOpen && <AddDebtModal isOpen onClose={() => setIsDebtModalOpen(false)} />}
         {isSplitModalOpen && <SplitExpenseModal isOpen onClose={() => setIsSplitModalOpen(false)} onSuccess={() => { setIsSplitModalOpen(false); window.dispatchEvent(new Event('rr:financial-data-changed')) }} />}
+        {isGroupedPaymentOpen && <GroupedPaymentModal isOpen onClose={() => setIsGroupedPaymentOpen(false)} onSuccess={() => { setIsGroupedPaymentOpen(false); window.dispatchEvent(new Event('rr:financial-data-changed')) }} />}
       </Suspense>
     </div>
     </WorkspaceLayoutContext.Provider>
