@@ -19,7 +19,7 @@ import { offlineRejectionMessage } from '../lib/offlineErrorMessages'
 import { safeBackendErrorMessage, safeCaughtErrorMessage } from '../lib/safeErrorMessages'
 import { formatSupabaseFailure, isDefiniteSupabaseRejection, isSupabaseAuthRejection, logSupabaseFailure, serverRetryMessage } from '../lib/supabaseDiagnostics'
 import TransactionReferencePicker from './TransactionReferencePicker'
-import { type TransactionReference } from '../lib/transactionReferences'
+import { referencePayload, type TransactionReference } from '../lib/transactionReferences'
 import FinancialModal from './ui/FinancialModal'
 import { useSavingsVaults } from '../hooks/useSavingsVaults'
 import { adjustSavingsVault, dispatchSavingsVaultChange } from '../lib/savingsVaults'
@@ -440,7 +440,6 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
 
       if (splitMode && type !== 'transfer') {
         if (!navigator.onLine) throw new Error('Split entries need an internet connection. Your draft is still here.')
-        if (referenceTags.length > 0) throw new Error('Remove the reference tags to save a split. Tags apply to single-account entries.')
         const totalCents = Math.round(parsedAmount * 100)
         const lines = splitRows.map(row => ({ accountId: row.accountId, cents: toSplitCents(row.amount) }))
         if (lines.length < 2 || lines.some(line => !line.accountId || line.cents <= 0)) throw new Error('Choose an account and an amount for every split line.')
@@ -451,7 +450,8 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
           if (!account) throw new Error('Choose an account for every split line.')
           if (isDateBeforeOpeningDate(transactionDate, account.opening_date)) throw new Error(`Choose a date on or after ${account.name}'s start date.`)
         }
-        const fingerprint = JSON.stringify({ type, total: totalCents, description, transactionDate, lines })
+        const tagPayload = referencePayload(referenceTags)
+        const fingerprint = JSON.stringify({ type, total: totalCents, description, transactionDate, lines, tagPayload })
         if (!splitRequest.current || splitRequest.current.fingerprint !== fingerprint) {
           splitRequest.current = { fingerprint, groupId: crypto.randomUUID(), requestIds: lines.map(() => crypto.randomUUID()) }
         }
@@ -463,6 +463,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
           p_description: description.trim() || (type === 'income' ? 'Split income' : 'Split expense'),
           p_created_at: indiaDateInputToIso(transactionDate),
           p_lines: lines.map((line, index) => ({ request_id: requestIds[index], account_id: line.accountId, amount: line.cents / 100 })),
+          p_reference_tags: tagPayload,
         } as never), 'Split transaction')
         if (splitError) throw splitError
         postedOrQueued = true
