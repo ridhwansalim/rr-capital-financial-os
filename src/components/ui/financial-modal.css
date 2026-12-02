@@ -140,3 +140,13 @@ html[data-theme="light"] .financial-modal textarea::placeholder { color: #59574f
 }
 @media (max-width: 350px) { .fm-money-date { grid-template-columns: minmax(0, 1fr); } .fm-close { width: 36px; height: 36px; } }
 @media (prefers-reduced-motion: reduce) { .financial-modal { animation: none; } }
+.fm-split-toggle {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;font-size:14px;color:var(--muted);}
+.fm-split-block {display:flex;flex-direction:column;gap:8px;min-width:0;}
+.fm-split-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,112px) 44px;gap:8px;align-items:center;}
+.fm-split-amount {text-align:right;}
+.fm-split-remove {display:grid;place-items:center;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);color:var(--muted);background:transparent;}
+.fm-split-remove:hover {background:var(--surface-soft);color:var(--ink);}
+.fm-split-add {align-self:flex-start;padding:4px 0;font-size:14px;font-weight:500;color:var(--muted);background:none;border:0;}
+.fm-split-add:hover {color:var(--ink);}
+.fm-split-status {display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin:0;font-size:12px;color:var(--muted);}
+.fm-split-spacer {width:44px;}

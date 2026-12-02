@@ -25,6 +25,7 @@ import { useSavingsVaults } from '../hooks/useSavingsVaults'
 import { adjustSavingsVault, dispatchSavingsVaultChange } from '../lib/savingsVaults'
 import { isLiquidVaultAccount, isVaultChoice, resolveVaultTransfer, vaultChoice, vaultTransferRequestId, completeVaultTransferRequest } from '../lib/vaultTransfer'
 import LiquidGlassSwitcher from './ui/LiquidGlassSwitcher'
+import LiquidSwitch from './ui/LiquidSwitch'
 import { liquidGlassItemProps } from './ui/liquidGlassSwitcherItem'
 
 interface TransactionModalProps {
@@ -770,44 +771,42 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
                 <input id="transaction-description" type="text" placeholder="e.g., Rent Payment, Groceries" value={vaultTransfer ? vaultDescription : description} readOnly={vaultTransfer} onChange={(e) => setDescription(e.target.value)} className="w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white placeholder:text-white/20 outline-none focus:border-indigo-500/50 transition-colors" required disabled={isSubmitting} />
               </div>
 
-              <div className="fm-transfer-accounts" data-transfer={type === 'transfer'}>
-                {type !== 'transfer' && (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs text-slate-400">{type === 'income' ? 'Received into more than one place?' : 'Paid from more than one account?'}</span>
-                    <button type="button" role="switch" aria-checked={splitMode} aria-label="Split across accounts" disabled={isSubmitting}
-                      onClick={() => { setSplitMode(value => !value); setError(null) }}
-                      className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors disabled:opacity-50 ${splitMode ? 'border-emerald-400/60 bg-emerald-500/40' : 'border-white/15 bg-white/10'}`}>
-                      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${splitMode ? 'translate-x-5' : 'translate-x-0.5'}`} />
-                    </button>
-                  </div>
-                )}
-                {splitMode && type !== 'transfer' ? (
-                  <div className="min-w-0 flex-1 flex flex-col gap-2" data-fm-motion="transaction-source">
-                    <p className="text-xs font-semibold tracking-wide text-white/50 uppercase">{type === 'income' ? 'Received into' : 'Paid from'}</p>
+              {type !== 'transfer' && (
+                <div className="fm-split-toggle">
+                  <span>Split across accounts</span>
+                  <LiquidSwitch size="sm" label="Split across accounts" checked={splitMode} disabled={isSubmitting} onCheckedChange={next => { setSplitMode(next); setError(null) }} />
+                </div>
+              )}
+              {splitMode && type !== 'transfer' ? (
+                  <div className="fm-split-block" data-fm-motion="transaction-source">
+                    <label>{type === 'income' ? 'Received into' : 'Paid from'}</label>
                     {splitRows.map((row, index) => (
-                      <div key={row.key} className="grid grid-cols-[1fr_120px_auto] items-center gap-2">
-                        <AppSelect aria-label={`${type === 'income' ? 'Receiving' : 'Paying'} account ${index + 1}`} value={row.accountId} onChange={(e) => setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, accountId: e.target.value } : item))} disabled={isSubmitting} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-3 py-2 text-white outline-none focus:border-indigo-500/50 appearance-none">
+                      <div key={row.key} className="fm-split-row">
+                        <AppSelect aria-label={`${type === 'income' ? 'Receiving' : 'Paying'} account ${index + 1}`} value={row.accountId} onChange={(e) => setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, accountId: e.target.value } : item))} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none" disabled={isSubmitting}>
                           <option value="">Choose account</option>
                           {accounts.map(acc => <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name}</option>)}
                         </AppSelect>
-                        <input aria-label={`Amount ${index + 1}`} type="number" min="0.01" step="0.01" placeholder="0.00" value={row.amount} disabled={isSubmitting} onChange={(e) => setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, amount: e.target.value } : item))} className="min-w-0 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-right text-sm text-white outline-none placeholder:text-white/35 focus:border-emerald-400/60" />
-                        {splitRows.length > 2 ? <button type="button" aria-label={`Remove line ${index + 1}`} disabled={isSubmitting} onClick={() => setSplitRows(rows => rows.filter(item => item.key !== row.key))} className="grid h-9 w-9 place-items-center rounded-full border border-white/10 text-slate-300 hover:bg-white/5"><X className="h-4 w-4" /></button> : <span className="w-9" />}
+                        <input aria-label={`Amount ${index + 1}`} type="number" min="0.01" step="0.01" placeholder="0.00" value={row.amount} disabled={isSubmitting} onChange={(e) => setSplitRows(rows => rows.map(item => item.key === row.key ? { ...item, amount: e.target.value } : item))} className="fm-split-amount w-full min-w-0 bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white placeholder:text-white/20 outline-none focus:border-indigo-500/50 transition-colors" />
+                        {splitRows.length > 2
+                          ? <button type="button" aria-label={`Remove line ${index + 1}`} disabled={isSubmitting} onClick={() => setSplitRows(rows => rows.filter(item => item.key !== row.key))} className="fm-split-remove"><X className="h-4 w-4" /></button>
+                          : <span className="fm-split-spacer" aria-hidden="true" />}
                       </div>
                     ))}
-                    {splitRows.length < MAX_SPLIT_LINES && <button type="button" disabled={isSubmitting} onClick={() => setSplitRows(rows => [...rows, newSplitRow()])} className="self-start text-xs font-semibold text-emerald-300 hover:text-emerald-200">+ Add another account</button>}
+                    {splitRows.length < MAX_SPLIT_LINES && <button type="button" disabled={isSubmitting} onClick={() => setSplitRows(rows => [...rows, newSplitRow()])} className="fm-split-add">+ Add another account</button>}
                     {(() => {
                       const totalCents = toSplitCents(amount)
                       const enteredCents = splitRows.reduce((sum, row) => sum + toSplitCents(row.amount), 0)
                       const leftCents = totalCents - enteredCents
                       return (
-                        <div className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2 text-xs">
-                          <span className="text-slate-400">Entered {formatSplitRupees(enteredCents)} of {formatSplitRupees(totalCents)}</span>
+                        <p className="fm-split-status" role="status">
+                          <span>Entered {formatSplitRupees(enteredCents)} of {formatSplitRupees(totalCents)}</span>
                           <span className={leftCents === 0 && totalCents > 0 ? 'text-emerald-300' : 'text-amber-300'}>{totalCents === 0 ? 'Enter the total above' : leftCents === 0 ? 'Matches total' : leftCents > 0 ? `${formatSplitRupees(leftCents)} left to assign` : `${formatSplitRupees(-leftCents)} too much`}</span>
-                        </div>
+                        </p>
                       )
                     })()}
                   </div>
                 ) : (
+                <div className="fm-transfer-accounts" data-transfer={type === 'transfer'}>
                 <div className="min-w-0 flex-1 flex flex-col space-y-1" data-fm-motion="transaction-source">
                   <label htmlFor="transaction-account"><ModalChangeText text={type === 'income' ? 'To Account' : 'From Account'}/></label>
                   <AppSelect id="transaction-account" aria-label={type === 'income' ? 'To Account' : 'From Account'} value={selectedAccount} onChange={(e) => {
@@ -816,7 +815,6 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
                     {endpointOptions(true)}
                   </AppSelect>
                 </div>
-                )}
                 <ModalPresence show={type === 'transfer'} axis="opacity">
                   <div className="min-w-0 flex-1 flex flex-col space-y-1">
                     <label htmlFor="transaction-target-account" className="text-xs font-semibold tracking-wide text-white/50 uppercase">To Account</label>
@@ -828,6 +826,7 @@ export default function TransactionModal({ isOpen, onClose, initialFile, initial
                   </div>
                 </ModalPresence>
               </div>
+                )}
               </div>
               {type === 'transfer' && vaultsLoading && <p className="text-xs text-[var(--muted)]">Loading savings vaults...</p>}
               {type === 'transfer' && vaultLoadError && <p role="status" className="text-xs text-[var(--muted)]">Savings vaults are unavailable. Account transfers are still available.</p>}
