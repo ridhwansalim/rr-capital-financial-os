@@ -386,7 +386,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <Suspense fallback={<div className="fixed inset-0 z-[70] grid place-items-center bg-black/55 p-4" role="status" aria-live="polite"><div className="surface-panel rounded-2xl px-5 py-4 text-sm text-[var(--muted)]">Opening form…</div></div>}>
         {isTxModalOpen && <TransactionModal isOpen onClose={() => { setIsTxModalOpen(false); setSharedFile(null); setTransactionDraft(null) }} initialFile={sharedFile} initialDraft={transactionDraft} />}
         {isDebtModalOpen && <AddDebtModal isOpen onClose={() => setIsDebtModalOpen(false)} />}
-        {isSplitModalOpen && <SplitExpenseModal isOpen onClose={() => setIsSplitModalOpen(false)} onSuccess={() => { setIsSplitModalOpen(false); window.dispatchEvent(new Event('rr:financial-data-changed')) }} />}
+        {isSplitModalOpen && <SplitExpenseModal isOpen onClose={() => setIsSplitModalOpen(false)} onSuccess={() => { window.dispatchEvent(new Event('rr:financial-data-changed')) }} />}
       </Suspense>
     </div>
     </WorkspaceLayoutContext.Provider>

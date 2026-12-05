@@ -11,6 +11,7 @@ import PageHeader from '../components/PageHeader'
 import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from '../components/ui/liquidGlassSwitcherItem'
 import TransactionCorrectionDialog from '../components/TransactionCorrectionDialog'
+import PaymentGroupCorrectionDialog from '../components/PaymentGroupCorrectionDialog'
 import { safeBackendErrorMessage } from '../lib/safeErrorMessages'
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -37,6 +38,16 @@ export default function Ledger() {
   const [visibleCount, setVisibleCount] = useState(50)
   const [editingEntry, setEditingEntry] = useState<{ id: string; amount: number; description: string | null; created_at: string } | null>(null)
   const [entryError, setEntryError] = useState('')
+  const [editingGroup, setEditingGroup] = useState<string | null>(null)
+  const [groupedIds, setGroupedIds] = useState<Set<string>>(() => new Set())
+  const voidGroup = async (entry: { id: string }) => {
+    if (!window.confirm('Mark every line of this split as entered in error? They stay in the audit history and stop affecting balances.')) return
+    const reason = window.prompt('Reason for voiding this split:', 'Entered in error')
+    if (!reason?.trim()) return
+    setEntryError('')
+    const { error } = await supabase.rpc('void_payment_group', { p_transaction_id: entry.id, p_reason: reason.trim() } as never)
+    if (error) setEntryError(safeBackendErrorMessage(error, 'This split could not be voided. Some of its lines may already be linked to another financial workflow.'))
+  }
   const voidEntry = async (entry: { id: string }) => {
     if (!window.confirm('Mark this entry as entered in error? It stays in the audit history and stops affecting balances.')) return
     const reason = window.prompt('Reason for voiding this entry:', 'Entered in error')
@@ -140,6 +151,15 @@ export default function Ledger() {
       return formattedData as Transaction[]
   },[])
   const {data:transactions=[],isLoading}=usePageSnapshot('ledger',loadTransactions)
+  useEffect(() => {
+    const ids = transactions.map(tx => tx.id)
+    if (!ids.length) return
+    let cancelled = false
+    void supabase.rpc('grouped_transaction_ids', { p_transaction_ids: ids } as never).then(({ data, error }) => {
+      if (!cancelled && !error) setGroupedIds(new Set((data || []) as string[]))
+    })
+    return () => { cancelled = true }
+  }, [transactions])
 
   useEffect(() => {
     const type = searchParams.get('type')
@@ -252,7 +272,7 @@ export default function Ledger() {
                     )}
                     {(tx.references || []).map(person => <Link key={`${person.kind}:${person.id}`} aria-label={`Reference: ${person.name}`} to={`/customers/${encodeURIComponent(person.id)}?kind=${person.kind}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--brand-tint)] px-2 py-1 text-xs text-[var(--ink)]"><User size={12} /><span className="break-words">{person.name}</span></Link>)}
                     {tx.charges > 0 && <span className="text-xs text-[var(--muted)]">Interest / fees: {formatINR(tx.charges,2)}</span>}
-                    {tx.categoryId && <><span className="text-slate-700 text-xs">â€¢</span><Link to={`/ledger?category_id=${encodeURIComponent(tx.categoryId)}&type=${encodeURIComponent(tx.type)}`} className="rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-500/20">{tx.categoryName || 'Category'}</Link></>}
+                    {tx.categoryId && <><span className="text-slate-700 text-xs">•</span><Link to={`/ledger?category_id=${encodeURIComponent(tx.categoryId)}&type=${encodeURIComponent(tx.type)}`} className="rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-500/20">{tx.categoryName || 'Category'}</Link></>}
                   </div>
                 </div>
               </div>
@@ -264,12 +284,14 @@ export default function Ledger() {
               </div>
               
                             <div className="flex items-center gap-2 sm:justify-end">
+                  {groupedIds.has(tx.id) ? <><button type="button" onClick={() => setEditingGroup(tx.id)} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit split</button><button type="button" onClick={() => void voidGroup(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void split</button></> : <>
                   <button type="button" onClick={() => setEditingEntry({ id: tx.id, amount: Number(tx.amount), description: tx.description, created_at: tx.created_at })} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit</button>
-                  <button type="button" onClick={() => void voidEntry(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void</button>
+                  <button type="button" onClick={() => void voidEntry(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void</button></>}
                 </div>
               </div>
           ))}
           {entryError && <p role="alert" className="text-sm text-rose-300">{entryError}</p>}
+          {editingGroup && <PaymentGroupCorrectionDialog transactionId={editingGroup} onCancel={() => setEditingGroup(null)} onSaved={() => setEditingGroup(null)} />}
           {editingEntry && <TransactionCorrectionDialog transaction={editingEntry} onCancel={() => setEditingEntry(null)} onSaved={() => setEditingEntry(null)} />}
           {filteredTransactions.length > visibleCount && <button type="button" onClick={() => setVisibleCount(count => count + 50)} className="w-full rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold text-slate-300 hover:bg-white/5">
             Show next {Math.min(50, filteredTransactions.length - visibleCount)} · {visibleCount} of {filteredTransactions.length}
