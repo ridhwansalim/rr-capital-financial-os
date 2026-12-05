@@ -21,6 +21,7 @@ interface AddAccountModalProps {
   isOpen: boolean
   onClose: () => void
   onSuccess: () => void
+  zIndex?: number
 }
 type ProfileResult = { id: string; username: string | null; full_name: string | null }
 type CreditGroup = { id: string; name: string; credit_limit: number; owner_id: string }
@@ -38,7 +39,7 @@ function readJwtClaims(token: string | undefined): { sub?: string; role?: string
   }
 }
 
-export default function AddAccountModal({ isOpen, onClose, onSuccess }: AddAccountModalProps) {
+export default function AddAccountModal({ isOpen, onClose, onSuccess, zIndex = 120 }: AddAccountModalProps) {
   const [name, setName] = useState('')
   const [loanTerms, setLoanTerms] = useState(loanTermsDraft)
   const [type, setType] = useState<'bank' | 'cash' | 'wallet' | 'credit_card' | 'pay_later' | 'loan'>('bank')
@@ -216,7 +217,7 @@ export default function AddAccountModal({ isOpen, onClose, onSuccess }: AddAccou
   if (!isOpen) return null
 
   return createPortal((
-    <div className="account-create-overlay fixed inset-0 z-[120]">
+    <div className="account-create-overlay fixed inset-0" style={{ zIndex }}>
       <div role="dialog" aria-modal="true" aria-labelledby="add-account-title" className="app-account-entry-modal account-create-modal"><ModalSelectionMotion selectionKey={`${accountGroup}:${type}:${creditArrangement}:${isJoint}:${detailsOpen}`}>
         <header className="account-create-header">
           <div>

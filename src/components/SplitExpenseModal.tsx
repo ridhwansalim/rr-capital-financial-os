@@ -12,6 +12,7 @@ import FinancialModal from './ui/FinancialModal'
 import LiquidGlassSwitcher from './ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from './ui/liquidGlassSwitcherItem'
 import { useModalBack } from '../lib/useModalBack'
+import AddAccountModal from './AddAccountModal'
 
 type Participant = { key: string; id?: string; name: string; kind: 'profile' | 'contact' | 'new'; amount: string; percentage: string }
 type Account = { id: string; name: string; type: string; opening_date: string; balance: number }
@@ -23,6 +24,7 @@ export default function SplitExpenseModal({ isOpen, onClose, onSuccess }: { isOp
   const [date, setDate] = useState(() => toIndiaDateInputValue())
   const [accounts, setAccounts] = useState<Account[]>([])
   const [accountId, setAccountId] = useState('')
+  const [isAddingAccount, setIsAddingAccount] = useState(false)
   const [participants, setParticipants] = useState<Participant[]>([])
   const [includeSelf, setIncludeSelf] = useState(true)
   const [mode, setMode] = useState<SplitMode>('equal')
@@ -47,6 +49,20 @@ export default function SplitExpenseModal({ isOpen, onClose, onSuccess }: { isOp
   }, [])
   const isDirty = Boolean(total || description || participants.length || date !== toIndiaDateInputValue())
   useModalBack(isOpen, () => { reset(); onClose() }, isDirty, 'Discard this split expense?')
+
+  const refreshAccounts = useCallback(async (previousIds: Set<string>) => {
+    const [{ data: acc, error: accError }, { data: balances, error: balError }] = await Promise.all([
+      supabase.from('accounts').select('id,name,type,opening_date').order('name'),
+      supabase.from('account_balances').select('id,balance'),
+    ])
+    if (accError || balError) { setError('Accounts could not be loaded. Try closing and reopening this form.'); return }
+    const balanceMap = new Map((balances || []).map(row => [row.id, Number(row.balance)]))
+    const available = (acc || []).map(row => ({ ...row, opening_date: row.opening_date || '1900-01-01', balance: balanceMap.get(row.id) ?? 0 }))
+    setAccounts(available)
+    const created = available.find(account => !previousIds.has(account.id))
+    if (created) setAccountId(created.id)
+    else setAccountId(current => current || available[0]?.id || '')
+  }, [])
 
   useEffect(() => {
     if (!isOpen) return
@@ -216,7 +232,7 @@ export default function SplitExpenseModal({ isOpen, onClose, onSuccess }: { isOp
           </div>
           <div className="fm-grid">
             <label className="fm-field"><span>Description</span><input aria-label="Bill description" value={description} onChange={event => setDescription(event.target.value)} placeholder="Dinner at Paragon" maxLength={240} className="min-w-0 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-emerald-400/60" required /></label>
-            <label className="fm-field"><span>Paid from</span><span className="block min-w-0"><AppSelect aria-label="Account that paid for the bill" value={accountId} onChange={event => setAccountId(event.target.value)} disabled={loading || accounts.length === 0} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none"><option value="" disabled>{loading ? 'Loading accounts...' : 'Paying account'}</option>{accounts.map(account => <option key={account.id} value={account.id} className="text-slate-900">{account.name} &middot; {account.type} &middot; &#8377;{account.balance.toLocaleString('en-IN')}</option>)}</AppSelect></span></label>
+            <label className="fm-field"><span>Paid from</span><span className="block min-w-0"><AppSelect aria-label="Account that paid for the bill" value={accountId} onChange={event => { if (event.target.value === 'NEW') { setIsAddingAccount(true); return } setAccountId(event.target.value) }} disabled={loading} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none"><option value="" disabled>{loading ? 'Loading accounts...' : 'Paying account'}</option>{accounts.map(account => <option key={account.id} value={account.id} className="text-slate-900">{account.name} &middot; {account.type} &middot; &#8377;{account.balance.toLocaleString('en-IN')}</option>)}<option value="NEW" className="font-bold text-indigo-400">+ Create New Account</option></AppSelect></span></label>
           </div>
           {groups.length > 0 && <label className="flex min-h-9 items-center gap-2 text-xs text-slate-300"><span className="shrink-0">Saved group</span><AppSelect value={groupId} onChange={event => void loadGroup(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-950 px-3 py-1.5 text-white"><option value="">No saved group</option>{groups.map(group => <option key={group.id} value={group.id} className="text-slate-900">{group.name}</option>)}</AppSelect></label>}
           <div className="relative">
@@ -247,6 +263,7 @@ export default function SplitExpenseModal({ isOpen, onClose, onSuccess }: { isOp
             <button type="submit" disabled={submitting || loading || !calculation.valid || !accounts.length || !accountId || !description.trim()} className="h-10 flex-1 rounded-xl bg-emerald-500 px-3 text-sm font-bold text-white hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40">{submitting ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : <><Check className="mr-1 inline h-4 w-4" />Record Split</>}</button>
           </footer>
         </form>
+    {isAddingAccount && <AddAccountModal isOpen zIndex={215} onClose={() => setIsAddingAccount(false)} onSuccess={() => { setIsAddingAccount(false); void refreshAccounts(new Set(accounts.map(account => account.id))) }} />}
     </FinancialModal>
   )
 }
