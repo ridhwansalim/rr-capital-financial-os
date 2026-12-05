@@ -15,13 +15,14 @@ import LiquidGlassSwitcher from './ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from './ui/liquidGlassSwitcherItem'
 import { useModalBack } from '../lib/useModalBack'
 import AddAccountModal from './AddAccountModal'
+import type { SplitPrefill } from '../lib/splitPrefill'
 
 type Participant = { key: string; id?: string; name: string; kind: 'profile' | 'contact' | 'new'; amount: string; percentage: string }
 type Account = { id: string; name: string; type: string; opening_date: string; balance: number }
 type SavedGroup = { id: string; name: string }
 type FundingRow = { key: string; accountId: string; amount: string }
 
-export default function SplitExpenseModal({ isOpen, onClose, onSuccess }: { isOpen: boolean; onClose: () => void; onSuccess: () => void }) {
+export default function SplitExpenseModal({ isOpen, onClose, onSuccess, initial = null }: { isOpen: boolean; onClose: () => void; onSuccess: () => void; initial?: SplitPrefill | null }) {
   const [total, setTotal] = useState('')
   const [description, setDescription] = useState('')
   const [date, setDate] = useState(() => toIndiaDateInputValue())
@@ -94,6 +95,25 @@ export default function SplitExpenseModal({ isOpen, onClose, onSuccess }: { isOp
     })()
     return () => { cancelled = true }
   }, [isOpen])
+
+  // Reopens a split that was voided for editing, with its original details filled in.
+  useEffect(() => {
+    if (!isOpen || !initial) return
+    const sharesTotal = initial.participants.reduce((sum, person) => sum + person.amount, 0)
+    setTotal(String(initial.total))
+    setDescription(initial.description)
+    setDate(initial.date)
+    setMode('exact')
+    setIncludeSelf(true)
+    setSelfAmount(String(Math.round((initial.total - sharesTotal) * 100) / 100))
+    setParticipants(initial.participants.map(person => ({ key: `${person.kind}:${person.id}`, id: person.id, name: person.name, kind: person.kind, amount: String(person.amount), percentage: '' })))
+    if (initial.funding && initial.funding.length >= 2) {
+      setSplitAccounts(true)
+      setFundingRows(initial.funding.map(line => ({ key: crypto.randomUUID(), accountId: line.accountId, amount: String(line.amount) })))
+    } else if (initial.accountId) {
+      setAccountId(initial.accountId)
+    }
+  }, [isOpen, initial])
 
   useEffect(() => {
     const term = query.trim()

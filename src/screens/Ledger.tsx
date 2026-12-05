@@ -12,8 +12,13 @@ import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from '../components/ui/liquidGlassSwitcherItem'
 import TransactionCorrectionDialog from '../components/TransactionCorrectionDialog'
 import PaymentGroupCorrectionDialog from '../components/PaymentGroupCorrectionDialog'
+import SplitExpenseModal from '../components/SplitExpenseModal'
+import { toSplitPrefill, type SplitPrefill, type SplitPrefillRow } from '../lib/splitPrefill'
 import { safeBackendErrorMessage } from '../lib/safeErrorMessages'
 import { Link, useSearchParams } from 'react-router-dom'
+
+type EntryKind = { entry_id: string; is_grouped: boolean; has_participants: boolean; repayment_count: number; is_repayment: boolean }
+const NO_KIND: EntryKind = { entry_id: '', is_grouped: false, has_participants: false, repayment_count: 0, is_repayment: false }
 
 interface Transaction {
   id: string
@@ -39,14 +44,34 @@ export default function Ledger() {
   const [editingEntry, setEditingEntry] = useState<{ id: string; amount: number; description: string | null; created_at: string } | null>(null)
   const [entryError, setEntryError] = useState('')
   const [editingGroup, setEditingGroup] = useState<string | null>(null)
-  const [groupedIds, setGroupedIds] = useState<Set<string>>(() => new Set())
-  const voidGroup = async (entry: { id: string }) => {
-    if (!window.confirm('Mark every line of this split as entered in error? They stay in the audit history and stop affecting balances.')) return
+  const [entryKinds, setEntryKinds] = useState<Map<string, EntryKind>>(() => new Map())
+  const [splitEdit, setSplitEdit] = useState<SplitPrefill | null>(null)
+  const voidSplit = async (entry: { id: string }, repayments: number) => {
+    const warning = repayments > 0 ? ` This split has ${repayments} repayment(s); they will be undone too.` : ''
+    if (!window.confirm(`Void this whole split bill? Every line and participant share is cancelled.${warning}`)) return
     const reason = window.prompt('Reason for voiding this split:', 'Entered in error')
     if (!reason?.trim()) return
     setEntryError('')
-    const { error } = await supabase.rpc('void_payment_group', { p_transaction_id: entry.id, p_reason: reason.trim() } as never)
-    if (error) setEntryError(safeBackendErrorMessage(error, 'This split could not be voided. Some of its lines may already be linked to another financial workflow.'))
+    const { error } = await supabase.rpc('void_split_bill', { p_transaction_id: entry.id, p_reason: reason.trim(), p_include_repayments: repayments > 0 } as never)
+    if (error) setEntryError(safeBackendErrorMessage(error, 'This split could not be voided. Check its repayments and try again.'))
+  }
+  const undoRepayment = async (entry: { id: string }) => {
+    if (!window.confirm('Undo this repayment? The amount goes back onto the debt and this entry is voided.')) return
+    const reason = window.prompt('Reason for undoing this repayment:', 'Recorded by mistake')
+    if (!reason?.trim()) return
+    setEntryError('')
+    const { error } = await supabase.rpc('undo_repayment', { p_transaction_id: entry.id, p_reason: reason.trim() } as never)
+    if (error) setEntryError(safeBackendErrorMessage(error, 'This repayment could not be undone.'))
+  }
+  const editParticipantSplit = async (entry: { id: string }, repayments: number) => {
+    setEntryError('')
+    const { data, error } = await supabase.rpc('split_prefill', { p_transaction_id: entry.id } as never)
+    if (error || !data) { setEntryError(safeBackendErrorMessage(error, 'This split could not be opened for editing.')); return }
+    const warning = repayments > 0 ? ` Its ${repayments} repayment(s) will be undone and need recording again.` : ''
+    if (!window.confirm(`Editing voids this split and reopens it in Split a Bill so you can enter it again.${warning}`)) return
+    const { error: voidError } = await supabase.rpc('void_split_bill', { p_transaction_id: entry.id, p_reason: 'Replaced by a corrected split', p_include_repayments: repayments > 0 } as never)
+    if (voidError) { setEntryError(safeBackendErrorMessage(voidError, 'This split could not be voided for editing.')); return }
+    setSplitEdit(toSplitPrefill(data as SplitPrefillRow))
   }
   const voidEntry = async (entry: { id: string }) => {
     if (!window.confirm('Mark this entry as entered in error? It stays in the audit history and stops affecting balances.')) return
@@ -155,8 +180,9 @@ export default function Ledger() {
     const ids = transactions.map(tx => tx.id)
     if (!ids.length) return
     let cancelled = false
-    void supabase.rpc('grouped_transaction_ids', { p_transaction_ids: ids } as never).then(({ data, error }) => {
-      if (!cancelled && !error) setGroupedIds(new Set((data || []) as string[]))
+    void supabase.rpc('ledger_entry_kinds', { p_transaction_ids: ids } as never).then(({ data, error }) => {
+      if (cancelled || error) return
+      setEntryKinds(new Map(((data || []) as EntryKind[]).map(row => [row.entry_id, row])))
     })
     return () => { cancelled = true }
   }, [transactions])
@@ -284,14 +310,15 @@ export default function Ledger() {
               </div>
               
                             <div className="flex items-center gap-2 sm:justify-end">
-                  {groupedIds.has(tx.id) ? <><button type="button" onClick={() => setEditingGroup(tx.id)} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit split</button><button type="button" onClick={() => void voidGroup(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void split</button></> : <>
+                  {(() => { const kind = entryKinds.get(tx.id) ?? NO_KIND; if (kind.is_repayment) return <button type="button" onClick={() => void undoRepayment(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Undo repayment</button>; if (kind.is_grouped || kind.has_participants) return <><button type="button" onClick={() => kind.has_participants ? void editParticipantSplit(tx, kind.repayment_count) : setEditingGroup(tx.id)} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit split</button><button type="button" onClick={() => void voidSplit(tx, kind.repayment_count)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void split</button></>; return <>
                   <button type="button" onClick={() => setEditingEntry({ id: tx.id, amount: Number(tx.amount), description: tx.description, created_at: tx.created_at })} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit</button>
-                  <button type="button" onClick={() => void voidEntry(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void</button></>}
+                  <button type="button" onClick={() => void voidEntry(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void</button></>})()}
                 </div>
               </div>
           ))}
           {entryError && <p role="alert" className="text-sm text-rose-300">{entryError}</p>}
           {editingGroup && <PaymentGroupCorrectionDialog transactionId={editingGroup} onCancel={() => setEditingGroup(null)} onSaved={() => setEditingGroup(null)} />}
+          {splitEdit && <SplitExpenseModal isOpen initial={splitEdit} onClose={() => setSplitEdit(null)} onSuccess={() => {}} />}
           {editingEntry && <TransactionCorrectionDialog transaction={editingEntry} onCancel={() => setEditingEntry(null)} onSaved={() => setEditingEntry(null)} />}
           {filteredTransactions.length > visibleCount && <button type="button" onClick={() => setVisibleCount(count => count + 50)} className="w-full rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold text-slate-300 hover:bg-white/5">
             Show next {Math.min(50, filteredTransactions.length - visibleCount)} · {visibleCount} of {filteredTransactions.length}
