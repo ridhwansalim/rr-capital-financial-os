@@ -3,13 +3,15 @@ import { savedReferencePerson } from '../lib/transactionReferences'
 import AnimatedNumber from '../components/motion/AnimatedNumber'
 import { formatINR } from '../lib/formatCurrency'
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
-import { ArrowRightLeft, Search, Loader2, User, Wallet, ArrowDownRight, ArrowUpRight, X } from 'lucide-react'
+import { ArrowRightLeft, Search, Loader2, User, Wallet, ArrowDownRight, ArrowUpRight, X, Pencil } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { usePageSnapshot } from '../lib/pageData'
 import { formatIndiaDate } from '../lib/financeDate'
 import PageHeader from '../components/PageHeader'
 import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from '../components/ui/liquidGlassSwitcherItem'
+import TransactionCorrectionDialog from '../components/TransactionCorrectionDialog'
+import { safeBackendErrorMessage } from '../lib/safeErrorMessages'
 import { Link, useSearchParams } from 'react-router-dom'
 
 interface Transaction {
@@ -33,6 +35,16 @@ export default function Ledger() {
   const [searchQuery, setSearchQuery] = useState('')
   const [filterType, setFilterType] = useState<'all' | 'income' | 'expense' | 'transfer'>('all')
   const [visibleCount, setVisibleCount] = useState(50)
+  const [editingEntry, setEditingEntry] = useState<{ id: string; amount: number; description: string | null; created_at: string } | null>(null)
+  const [entryError, setEntryError] = useState('')
+  const voidEntry = async (entry: { id: string }) => {
+    if (!window.confirm('Mark this entry as entered in error? It stays in the audit history and stops affecting balances.')) return
+    const reason = window.prompt('Reason for voiding this entry:', 'Entered in error')
+    if (!reason?.trim()) return
+    setEntryError('')
+    const { error } = await supabase.rpc('void_ledger_transaction', { p_transaction_id: entry.id, p_reason: reason.trim() })
+    if (error) setEntryError(safeBackendErrorMessage(error, 'This entry could not be voided. It may already be linked to another financial workflow.'))
+  }
 
   const loadTransactions = useCallback(async () => {
       // 1. Fetch all transactions
@@ -251,8 +263,14 @@ export default function Ledger() {
                 </span>
               </div>
               
-            </div>
+                            <div className="flex items-center gap-2 sm:justify-end">
+                  <button type="button" onClick={() => setEditingEntry({ id: tx.id, amount: Number(tx.amount), description: tx.description, created_at: tx.created_at })} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit</button>
+                  <button type="button" onClick={() => void voidEntry(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void</button>
+                </div>
+              </div>
           ))}
+          {entryError && <p role="alert" className="text-sm text-rose-300">{entryError}</p>}
+          {editingEntry && <TransactionCorrectionDialog transaction={editingEntry} onCancel={() => setEditingEntry(null)} onSaved={() => setEditingEntry(null)} />}
           {filteredTransactions.length > visibleCount && <button type="button" onClick={() => setVisibleCount(count => count + 50)} className="w-full rounded-xl border border-white/10 px-4 py-3 text-sm font-semibold text-slate-300 hover:bg-white/5">
             Show next {Math.min(50, filteredTransactions.length - visibleCount)} · {visibleCount} of {filteredTransactions.length}
           </button>}

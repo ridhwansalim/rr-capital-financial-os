@@ -14,6 +14,7 @@ import { safeBackendErrorMessage } from '../lib/safeErrorMessages'
 import PageHeader from '../components/PageHeader'
 import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
 import { liquidGlassItemProps } from '../components/ui/liquidGlassSwitcherItem'
+import TransactionCorrectionDialog from '../components/TransactionCorrectionDialog'
 
 type Tx = { id: string; amount: number; fee_amount: number; description: string | null; created_at: string; from_account_id: string | null; to_account_id: string | null; category_id: string | null; savings_vault_movement_id: string | null }
 type Category = { id: string; name: string; color: string }
@@ -214,7 +215,7 @@ export default function Reports() {
       <section className="rounded-3xl border border-white/10 bg-white/5 overflow-hidden"><div className="p-5 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3"><div><h2 className="font-semibold">{entryFilter === 'expenses' ? 'Expense list' : entryFilter === 'income' ? 'Income list' : 'All transactions'}</h2><p className="text-xs text-slate-500 mt-1">Showing {visibleEntries.length} entries for this date range{categoryFilter ? ` · ${categoryFilter === 'uncategorized' ? 'Uncategorized' : categories.find(category => category.id === categoryFilter)?.name || 'Selected category'}` : ''} · debt/EMI-linked entries must be changed in their original workflow</p></div><div className="flex flex-wrap items-center gap-2"><LiquidGlassSwitcher activeKey={entryFilter === 'expenses' ? 'expense' : entryFilter} label="Expense list filters">{[['expense','Expenses'],['income','Income'],['all','All']].map(([key,label]) => { const active = (entryFilter === 'expenses' ? 'expense' : entryFilter) === key && (key !== 'all' || !categoryFilter); return <button type="button" key={key} {...liquidGlassItemProps(key, active)} aria-pressed={active} onClick={() => updateReportFocus({ entryFilter: key === 'expense' ? 'expenses' : key as EntryView, ...(key === 'all' ? { category: undefined } : {}) })}>{label}</button> })}</LiquidGlassSwitcher>{categoryFilter && <button onClick={() => updateReportFocus({ category: undefined, entryFilter: 'all' })} className="rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-300">Clear filters</button>}</div></div><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-xs text-slate-500 border-y border-white/10"><tr>{['Date', 'Description', 'Category', 'Amount', 'Period running', 'Actions'].map(h => <th key={h} className="text-left font-medium p-3">{h}</th>)}</tr></thead><tbody>{visibleEntries.map(tx => <tr key={tx.id} className="border-b border-white/5"><td className="p-3 whitespace-nowrap">{formatIndiaDate(tx.created_at)}</td><td className="p-3 min-w-48"><span className="capitalize text-slate-500 text-xs">{tx.kind}</span><br />{tx.description || (tx.kind === 'transfer' ? 'Transfer' : tx.kind)}</td><td className="p-3"><AppSelect aria-label={`Category for ${tx.description || tx.kind}`} value={tx.category_id || ''} onChange={e => void assignCategory(tx, e.target.value)} className="max-w-40 rounded-lg bg-slate-900 border border-white/10 px-2 py-1"><option value="">Uncategorized</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</AppSelect></td><td className={`p-3 whitespace-nowrap ${tx.kind === 'income' ? 'text-emerald-300' : tx.kind === 'expense' ? 'text-rose-300' : 'text-slate-300'}`}>{tx.kind === 'expense' ? '-' : tx.kind === 'income' ? '+' : ''}{<AnimatedNumber value={Number(tx.amount)} format={(_motionAmount) => money(_motionAmount)} />}{tx.fee_amount > 0 && <span className="block text-[10px] text-slate-500">+ {<AnimatedNumber value={Number(tx.fee_amount)} format={(_motionAmount) => money(_motionAmount)} />} fee</span>}</td><td className="p-3 whitespace-nowrap">{<AnimatedNumber value={Number(tx.running)} format={(_motionAmount) => money(_motionAmount)} />}</td><td className="p-3"><div className="flex gap-2"><button onClick={() => setEditing(tx)} className="rounded-lg px-2.5 py-1.5 border border-white/10 text-xs hover:bg-white/10">Edit</button><button onClick={() => void voidEntry(tx)} className="rounded-lg px-2.5 py-1.5 border border-rose-400/20 text-xs text-rose-300 hover:bg-rose-500/10">Void</button></div></td></tr>)}</tbody></table></div>{!visibleEntries.length && <div className="text-center py-12 text-slate-500">No matching entries in this date range.</div>}</section>
       <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4"><h2 className="font-semibold text-sm">Manage categories</h2><CategoryManager categories={categories} onSaved={() => setRefreshVersion()} /></section>
     </>}
-    {editing && <CorrectionDialog transaction={editing} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); setRefreshVersion() }} />}
+    {editing && <TransactionCorrectionDialog transaction={editing} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); setRefreshVersion() }} />}
   </div>
 }
 
@@ -254,32 +255,3 @@ function CategoryManager({ categories, onSaved }: { categories: Category[]; onSa
   return <div className="mt-3 space-y-3"><div className="flex flex-wrap items-center gap-2">{categories.map(category => <div key={category.id} className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-1.5 text-xs"><i className="w-2 h-2 rounded-full" style={{ backgroundColor: category.color }} />{category.name}<button onClick={() => { setEditingId(category.id); setName(category.name); setColor(category.color) }} aria-label={`Edit ${category.name}`} className="text-slate-400 hover:text-white">Edit</button><button onClick={() => void remove(category)} aria-label={`Delete ${category.name}`} className="text-slate-500 hover:text-rose-300">×</button></div>)}</div><div className="flex flex-col sm:flex-row gap-2"><input value={name} maxLength={48} onChange={e => setName(e.target.value)} placeholder="New category" className="flex-1 rounded-xl bg-slate-900 border border-white/10 px-3 py-2 text-sm" /><input aria-label="Category color" type="color" value={color} onChange={e => setColor(e.target.value)} className="h-10 w-14 rounded-lg bg-slate-900 border border-white/10 p-1" /><button disabled={busy || !name.trim()} onClick={() => void save()} className="rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold disabled:opacity-40">{editingId ? 'Save category' : 'Add category'}</button>{editingId && <button onClick={() => { setEditingId(null); setName('') }} className="rounded-xl border border-white/10 px-3 py-2 text-sm">Cancel</button>}</div>{error && <p className="text-xs text-rose-300">{error}</p>}</div>
 }
 
-function CorrectionDialog({ transaction, onCancel, onSaved }: { transaction: ReportTx; onCancel: () => void; onSaved: () => void }) {
-  const [amount, setAmount] = useState(String(transaction.amount))
-  const [description, setDescription] = useState(transaction.description || '')
-  const [date, setDate] = useState(() => formatIndiaDateInputValue(transaction.created_at))
-  const [reason, setReason] = useState('Corrected data entry')
-  const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    const value = Number(amount)
-    if (!Number.isFinite(value) || value <= 0 || !description.trim() || !reason.trim()) { setError('Enter a valid positive amount, description, and reason.'); return }
-    setSaving(true); setError('')
-    const { error: correctionError } = await supabase.rpc('correct_ledger_transaction', {
-      p_request_id: crypto.randomUUID(), p_transaction_id: transaction.id,
-      p_amount: value, p_description: description.trim(), p_created_at: indiaDateInputToIso(date), p_reason: reason.trim(),
-    })
-    if (correctionError) { setError(safeBackendErrorMessage(correctionError, 'This entry could not be corrected. It may already be linked to another financial workflow or the correction would violate balance rules.')); setSaving(false); return }
-    onSaved()
-  }
-  return <FinancialModal title="Edit entry" eyebrow="Audit-safe correction" description="The old entry is preserved as voided; a corrected entry is posted." onClose={onCancel} busy={saving}>
-    <form onSubmit={save} className="fm-form"><div className="fm-body"><div className="fm-grid">
-      <label className="fm-field fm-wide">Description<input maxLength={500} value={description} onChange={event => setDescription(event.target.value)} /></label>
-      <label className="fm-field">Amount<input type="number" min="0.01" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} /></label>
-      <label className="fm-field">Occurrence date<DateInput type="date" required value={date} onChange={event => setDate(event.target.value)} /></label>
-      <label className="fm-field fm-wide">Correction reason<input required maxLength={200} value={reason} onChange={event => setReason(event.target.value)} /></label>
-    </div>{error && <p role="alert" className="text-sm text-rose-300">{error}</p>}</div>
-    <footer className="fm-footer"><button type="button" onClick={onCancel} disabled={saving}>Cancel</button><button type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save correction'}</button></footer></form>
-  </FinancialModal>
-}
