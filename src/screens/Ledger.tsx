@@ -3,7 +3,7 @@ import { savedReferencePerson } from '../lib/transactionReferences'
 import AnimatedNumber from '../components/motion/AnimatedNumber'
 import { formatINR } from '../lib/formatCurrency'
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
-import { ArrowRightLeft, Search, Loader2, User, Wallet, ArrowDownRight, ArrowUpRight, X, Pencil } from 'lucide-react'
+import { ArrowRightLeft, Search, Loader2, User, Wallet, ArrowDownRight, ArrowUpRight, X, Pencil, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { usePageSnapshot } from '../lib/pageData'
 import { formatIndiaDate } from '../lib/financeDate'
@@ -104,6 +104,7 @@ export default function Ledger() {
       const [transactionResult, referenceTags] = await Promise.all([supabase
         .from('transactions')
         .select('id, amount, fee_amount, description, created_at, from_account_id, to_account_id, tagged_profile_id, contact_id, category_id, savings_vault_movement_id')
+        .neq('status', 'VOIDED')
         .order('created_at', { ascending: false }), loadTransactionReferences()])
       const { data: txData, error: txError } = transactionResult
       const referencesByTransaction = new Map<string, ReturnType<typeof savedReferencePerson>[]>()
@@ -327,9 +328,9 @@ export default function Ledger() {
               </div>
               
                             <div className="flex items-center gap-2 sm:justify-end">
-                  {(() => { const kind = entryKinds.get(tx.id) ?? NO_KIND; if (kind.is_repayment) return <button type="button" onClick={() => void undoRepayment(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Undo repayment</button>; if (kind.is_grouped || kind.has_participants) return <><button type="button" onClick={() => kind.has_participants ? void editParticipantSplit(tx, kind.repayment_count) : setEditingGroup(tx.id)} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit split</button><button type="button" onClick={() => void voidSplit(tx, kind.repayment_count)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void split</button></>; return <>
+                  {(() => { const kind = entryKinds.get(tx.id) ?? NO_KIND; if (kind.is_repayment) return <button type="button" onClick={() => void undoRepayment(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Undo repayment</button>; if (kind.is_grouped || kind.has_participants) return <><button type="button" onClick={() => kind.has_participants ? void editParticipantSplit(tx, kind.repayment_count) : setEditingGroup(tx.id)} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit split</button><button type="button" aria-label="Delete split" title="Delete split" onClick={() => void voidSplit(tx, kind.repayment_count)} className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl border border-rose-400/30 text-rose-300 hover:bg-rose-500/10"><Trash2 className="h-4 w-4" aria-hidden="true" /></button></>; return <>
                   <button type="button" onClick={() => setEditingEntry({ id: tx.id, amount: Number(tx.amount), description: tx.description, created_at: tx.created_at })} className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-300 hover:bg-white/5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit</button>
-                  <button type="button" onClick={() => void voidEntry(tx)} className="inline-flex min-h-9 items-center rounded-xl border border-rose-400/30 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/10">Void</button></>})()}
+                  <button type="button" aria-label="Delete entry" title="Delete entry" onClick={() => void voidEntry(tx)} className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl border border-rose-400/30 text-rose-300 hover:bg-rose-500/10"><Trash2 className="h-4 w-4" aria-hidden="true" /></button></>})()}
                 </div>
               </div>
           ))}

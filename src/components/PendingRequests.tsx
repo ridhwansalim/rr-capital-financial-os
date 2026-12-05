@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { safeCaughtErrorMessage } from '../lib/safeErrorMessages'
 import { Check, X, Loader2, Wallet, AlertCircle, Trash2, CalendarDays, ArrowDownLeft } from 'lucide-react'
 import { formatIndiaDate, isAccountOpenForOccurrence } from '../lib/financeDate'
+import AddAccountModal from './AddAccountModal'
 
 function requestAge(value?: string | null) {
   if (!value) return 'time unavailable'
@@ -23,6 +24,7 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
   const [processingId, setProcessingId] = useState<string | null>(null)
   const [acceptingId, setAcceptingId] = useState<string | null>(null)
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
+  const [isAddingAccount, setIsAddingAccount] = useState(false)
   const fetchSequence = useRef(0)
 
   const fetchInboxData = useCallback(async () => {
@@ -155,6 +157,33 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
     const eligibleAccounts = eligibleAccountsFor(req)
     setSelectedAccountId(eligibleAccounts[0]?.id || '')
     setAcceptingId(req.id)
+  }
+
+  // Reloads the account list after a new account is created from the receiving-account picker.
+  // Returns the new account's id, or null when nothing new was found.
+  const refreshAccounts = async (): Promise<string | null> => {
+    const previousIds = new Set(accounts.map(account => account.id))
+    const [accountResult, balanceResult] = await Promise.all([
+      supabase.from('accounts').select('id, name, type, opening_date').order('name'),
+      supabase.from('account_balances').select('id, balance'),
+    ])
+    if (accountResult.error || balanceResult.error) return null
+    const balancesById = new Map((balanceResult.data || []).map(row => [row.id, row.balance]))
+    const fresh = (accountResult.data || []).map(account => ({ ...account, balance: balancesById.get(account.id) ?? 0 }))
+    setAccounts(fresh)
+    return fresh.find(account => !previousIds.has(account.id))?.id ?? null
+  }
+
+  const handleAccountCreated = async () => {
+    setIsAddingAccount(false)
+    const createdId = await refreshAccounts()
+    if (!createdId) return
+    const request = requests.find(item => item.id === acceptingId)
+    if (request && !eligibleAccountsFor(request).some(account => account.id === createdId)) {
+      alert('The new account opens after this transfer\'s date, so it cannot receive this transfer. Create it with an opening date on or before the transfer date.')
+      return
+    }
+    setSelectedAccountId(createdId)
   }
 
   const confirmAccept = async (id: string, category: 'debt' | 'emi' | 'settlement') => {
@@ -297,16 +326,17 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
                 <p className="text-xs text-slate-400 mb-3">Occurred on {formatIndiaDate(occurrence || '')}. Only accounts already open on this date can be used.</p>
                 {eligibleAccounts.length === 0 && (
                   <p role="alert" className="mb-3 rounded-xl border border-rose-400/20 bg-rose-400/10 p-3 text-xs text-rose-200">
-                    None of your accounts were open on this date, so this request cannot be accepted into an account.
+                    None of your accounts were open on this date, so this request cannot be accepted into an account. Create one that was open on this date, using the picker below.
                   </p>
                 )}
                 <div className="flex flex-col md:flex-row gap-3">
                   <div className="relative flex-1">
                     <Wallet className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                    <AppSelect aria-label="Receiving account" value={selectedAccountId} onChange={(e) => setSelectedAccountId(e.target.value)} disabled={eligibleAccounts.length === 0} className="w-full bg-black/40 border border-amber-500/30 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-amber-500 appearance-none disabled:opacity-50">
+                    <AppSelect aria-label="Receiving account" value={selectedAccountId} onChange={(e) => { if (e.target.value === 'NEW') { setIsAddingAccount(true); return } setSelectedAccountId(e.target.value) }} disabled={processingId === req.id} className="w-full bg-black/40 border border-amber-500/30 rounded-xl pl-10 pr-4 py-3 text-white outline-none focus:border-amber-500 appearance-none disabled:opacity-50">
                       {eligibleAccounts.map(acc => (
                         <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name} ({acc.type}, ₹{acc.balance})</option>
                       ))}
+                      <option value="NEW" className="font-bold text-indigo-400">+ Create New Account</option>
                     </AppSelect>
                   </div>
                   <div className="flex gap-2">
@@ -353,6 +383,7 @@ export default function PendingRequests({ compact = false, showEmpty = false }: 
           })}
         </section>
       )}
+      {isAddingAccount && <AddAccountModal isOpen zIndex={215} onClose={() => setIsAddingAccount(false)} onSuccess={() => void handleAccountCreated()} />}
     </div>
   )
 }

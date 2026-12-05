@@ -3,7 +3,9 @@ import ModalChangeText from './ui/ModalChangeText'
 import DropdownPanel from './ui/DropdownPanel'
 import DateInput from './ui/DateInput'
 import React, { useState, useEffect, useRef } from 'react'
-import { X, IndianRupee, Loader2, ChevronDown } from 'lucide-react'
+import { X, IndianRupee, Loader2, ChevronDown, Plus } from 'lucide-react'
+import LiquidSwitch from './ui/LiquidSwitch'
+import AddAccountModal from './AddAccountModal'
 import { supabase } from '../lib/supabase'
 import { indiaDateInputToIso, isDateBeforeOpeningDate, toIndiaDateInputValue } from '../lib/financeDate'
 import { safeCaughtErrorMessage } from '../lib/safeErrorMessages'
@@ -31,6 +33,12 @@ interface Account {
   opening_date?: string
 }
 
+interface FundingRow {
+  key: string
+  accountId: string
+  amount: string
+}
+
 export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
   const [type, setType] = useState<'lent' | 'borrowed'>('lent')
   const [amount, setAmount] = useState('')
@@ -48,7 +56,11 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
   const [newShadowName, setNewShadowName] = useState('')
   
   const [accounts, setAccounts] = useState<Account[]>([])
-  const [selectedAccount, setSelectedAccount] = useState('') 
+  const [selectedAccount, setSelectedAccount] = useState('')
+  const [splitAccounts, setSplitAccounts] = useState(false)
+  const [fundingRows, setFundingRows] = useState<FundingRow[]>([])
+  const [fundingCreateKey, setFundingCreateKey] = useState<string | null>(null)
+  const [isAddingAccount, setIsAddingAccount] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const requestId = useRef<string | null>(null)
   const requestFingerprint = useRef<string | null>(null)
@@ -140,6 +152,9 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
     setSelectedEntity(null)
     setNewShadowName('')
     setSelectedAccount('')
+    setSplitAccounts(false)
+    setFundingRows([])
+    setFundingCreateKey(null)
     requestId.current = null
     requestFingerprint.current = null
     onClose()
@@ -160,6 +175,54 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
     return () => window.removeEventListener('rr:modal-back', closeOnBack)
   }, [isOpen, amount, description, searchQuery, newShadowName, transactionDate])
 
+  const totalCents = Math.round((parseFloat(amount) || 0) * 100)
+  const fundingCents = fundingRows.reduce((sum, row) => sum + Math.round((Number(row.amount) || 0) * 100), 0)
+  const remainingCents = totalCents - fundingCents
+
+  const loadAccounts = async (): Promise<Account[]> => {
+    const [accountResult, balanceResult] = await Promise.all([
+      supabase.from('accounts').select('id, name, opening_date').order('name'),
+      supabase.from('account_balances').select('id, balance'),
+    ])
+    const balancesById = new Map((balanceResult.data || []).map(balance => [balance.id, Number(balance.balance)]))
+    return (accountResult.data || []).map(acc => ({ ...acc, balance: balancesById.get(acc.id) ?? 0 }))
+  }
+
+  const setSplitAccountsOn = (next: boolean) => {
+    setSplitAccounts(next)
+    if (next) {
+      setFundingRows(current => current.length ? current : [
+        { key: crypto.randomUUID(), accountId: selectedAccount, amount: '' },
+        { key: crypto.randomUUID(), accountId: '', amount: '' },
+      ])
+    }
+  }
+
+  const updateFundingRow = (key: string, patch: Partial<FundingRow>) => {
+    setFundingRows(current => current.map(row => row.key === key ? { ...row, ...patch } : row))
+  }
+
+  const buildFundingPlan = (): { account_id: string; amount: number }[] => {
+    if (fundingRows.length < 2) throw new Error('Add at least two accounts to split the debt.')
+    const ids = fundingRows.map(row => row.accountId)
+    if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw new Error('Choose a different account on each line.')
+    const plan = fundingRows.map(row => {
+      const cents = Math.round((Number(row.amount) || 0) * 100)
+      const account = accounts.find(item => item.id === row.accountId)
+      if (!account || cents <= 0) throw new Error('Enter an amount for each paying account.')
+      if (isDateBeforeOpeningDate(transactionDate, account.opening_date)) {
+        throw new Error(account.name + ' started on ' + account.opening_date + '; choose that date or later.')
+      }
+      return { account_id: account.id, amount: cents / 100 }
+    })
+    if (remainingCents !== 0) {
+      throw new Error(remainingCents > 0
+        ? 'Allocate the remaining amount to an account.'
+        : 'The accounts add up to more than the debt amount.')
+    }
+    return plan
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsSubmitting(true)
@@ -169,10 +232,13 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
       if (!user) throw new Error('Not authenticated')
 
       const parsedAmount = parseFloat(amount)
-      const account = accounts.find(item => item.id === selectedAccount)
-      if (!account) throw new Error('Choose an account before saving this debt.')
-      if (isDateBeforeOpeningDate(transactionDate, account.opening_date)) {
-        throw new Error(account.name + ' started on ' + account.opening_date + '; choose that date or later.')
+      const fundingPlan = splitAccounts ? buildFundingPlan() : null
+      if (!splitAccounts) {
+        const account = accounts.find(item => item.id === selectedAccount)
+        if (!account) throw new Error('Choose an account before saving this debt.')
+        if (isDateBeforeOpeningDate(transactionDate, account.opening_date)) {
+          throw new Error(account.name + ' started on ' + account.opening_date + '; choose that date or later.')
+        }
       }
       let finalProfileId = null
       let finalShadowContactId = null
@@ -194,15 +260,27 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
         p_transaction_date: indiaDateInputToIso(transactionDate),
         p_new_shadow_contact_name: newShadowName.trim() || null
       }
-      const fingerprint = JSON.stringify(requestPayload)
+      const fingerprint = JSON.stringify({ ...requestPayload, funding: fundingPlan })
       if (!requestId.current || requestFingerprint.current !== fingerprint) {
         requestId.current = crypto.randomUUID()
         requestFingerprint.current = fingerprint
       }
-      const { error: rpcError } = await supabase.rpc('process_p2p_transaction', {
-        p_request_id: requestId.current,
-        ...requestPayload
-      })
+      const { error: rpcError } = fundingPlan
+        ? await supabase.rpc('process_p2p_transaction_funded', {
+            p_request_id: requestId.current,
+            p_counterparty_profile_id: finalProfileId,
+            p_shadow_contact_id: finalShadowContactId,
+            p_new_shadow_contact_name: requestPayload.p_new_shadow_contact_name,
+            p_type: type,
+            p_description: description,
+            p_transaction_date: requestPayload.p_transaction_date,
+            p_total_amount: parsedAmount,
+            p_funding: fundingPlan,
+          } as never)
+        : await supabase.rpc('process_p2p_transaction', {
+            p_request_id: requestId.current,
+            ...requestPayload
+          })
       
       if (rpcError) throw rpcError
 
@@ -277,12 +355,27 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
               <label htmlFor="debt-account" className="text-xs font-semibold tracking-wide text-emerald-400 uppercase">
                 <ModalChangeText text={type === 'lent' ? 'Paid from' : 'Deposited to'}/>
               </label>
-                <AppSelect id="debt-account" aria-label="Debt account" required value={selectedAccount} onChange={(e) => setSelectedAccount(e.target.value)} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none" disabled={isSubmitting}>
+                <LiquidSwitch size="sm" label="Split across accounts" checked={splitAccounts} disabled={isSubmitting} onCheckedChange={setSplitAccountsOn} />
+                {!splitAccounts && <AppSelect id="debt-account" aria-label="Debt account" required value={selectedAccount} onChange={(e) => { if (e.target.value === 'NEW') { setFundingCreateKey(null); setIsAddingAccount(true); return } setSelectedAccount(e.target.value) }} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none" disabled={isSubmitting}>
                   <option value="">Choose an account</option>
                   <optgroup label="Accounts">{accounts.map(acc => (
                     <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name} ({formatINR(acc.balance)})</option>
                   ))}</optgroup>
-                </AppSelect>
+                  <option value="NEW" className="font-bold text-indigo-400">+ Create New Account</option>
+                </AppSelect>}
+                {splitAccounts && <div className="fm-funding space-y-2 rounded-xl border border-white/5 bg-black/10 p-3">
+                  <div className="flex items-center justify-between text-xs"><span className="font-semibold text-slate-300">Paying accounts</span><span className={remainingCents === 0 ? 'text-emerald-300' : 'text-amber-300'}>{remainingCents === 0 ? 'Fully allocated' : remainingCents > 0 ? `₹${(remainingCents / 100).toFixed(2)} left to allocate` : `₹${(-remainingCents / 100).toFixed(2)} over the amount`}</span></div>
+                  {fundingRows.map(row => <div key={row.key} className="grid grid-cols-[minmax(0,1fr)_96px_28px] items-center gap-1">
+                    <AppSelect aria-label="Paying account" value={row.accountId} onChange={event => { if (event.target.value === 'NEW') { setFundingCreateKey(row.key); setIsAddingAccount(true); return } updateFundingRow(row.key, { accountId: event.target.value }) }} disabled={isSubmitting} className="min-w-0 w-full rounded-lg border border-white/10 bg-black/30 px-2 py-2 text-sm text-white outline-none">
+                      <option value="" disabled>Choose account</option>
+                      {accounts.map(acc => <option key={acc.id} value={acc.id} className="text-slate-900">{acc.name} ({formatINR(acc.balance)})</option>)}
+                      <option value="NEW" className="font-bold text-indigo-400">+ Create New Account</option>
+                    </AppSelect>
+                    <input aria-label="Amount from this account" type="number" min="0.01" step="0.01" value={row.amount} onChange={event => updateFundingRow(row.key, { amount: event.target.value })} placeholder="₹ amount" disabled={isSubmitting} className="min-w-0 rounded-lg border border-white/10 bg-black/30 px-2 py-2 text-xs text-white" />
+                    <button type="button" aria-label="Remove paying account" disabled={fundingRows.length <= 2 || isSubmitting} onClick={() => setFundingRows(current => current.filter(item => item.key !== row.key))} className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white disabled:opacity-30"><X className="h-3.5 w-3.5" /></button>
+                  </div>)}
+                  <button type="button" disabled={fundingRows.length >= 10 || isSubmitting} onClick={() => setFundingRows(current => [...current, { key: crypto.randomUUID(), accountId: '', amount: '' }])} className="inline-flex items-center gap-1 text-xs text-emerald-300 disabled:opacity-40"><Plus className="h-3.5 w-3.5" />Add another account</button>
+                </div>}
           </div>
 
           </div></div><footer className="fm-footer">
@@ -290,6 +383,19 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
             {isSubmitting ? <Loader2 className="w-6 h-6 animate-spin" /> : 'Log Handshake Transfer'}
           </button></footer>
         </form>
+    {isAddingAccount && <AddAccountModal isOpen zIndex={215} onClose={() => { setIsAddingAccount(false); setFundingCreateKey(null) }} onSuccess={() => {
+      const key = fundingCreateKey
+      setIsAddingAccount(false)
+      setFundingCreateKey(null)
+      void loadAccounts().then(fresh => {
+        const known = new Set(accounts.map(account => account.id))
+        const created = fresh.find(account => !known.has(account.id))
+        setAccounts(fresh)
+        if (!created) return
+        if (key) updateFundingRow(key, { accountId: created.id })
+        else setSelectedAccount(created.id)
+      })
+    }} />}
     </FinancialModal>
   )
 }
