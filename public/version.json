@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.2142213050",
-  "build": 20261202,
-  "commit": "ee2ff5b9f5cc",
+  "version": "2026.12.5085534159",
+  "build": 20261205,
+  "commit": "7cedfd2dfecd",
   "minNativeVersion": 1,
   "apkUrl": "https://financial-os-orcin-ten.vercel.app/android/RR-Capital.apk"
 }

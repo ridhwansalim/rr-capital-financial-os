@@ -1,1 +1,1 @@
-export const releaseManifest = {"version":"2026.12.2142213050","url":"https://financial-os-orcin-ten.vercel.app/ota/rr-capital-2026.12.2142213050.zip","checksum":"0c51427a1dad577b6b26c3d5256f3b68b0a53bc5f3460fc3c6d56dc765b9f50c"} as const
+export const releaseManifest = {"version":"2026.12.5085534159","url":"https://financial-os-orcin-ten.vercel.app/ota/rr-capital-2026.12.5085534159.zip","checksum":"b22518153c18fc78c72a8968bd5eea2f8154d13189763589c9aa61500cce2335"} as const
