@@ -13,6 +13,7 @@ import { liquidGlassItemProps } from '../components/ui/liquidGlassSwitcherItem'
 import TransactionCorrectionDialog from '../components/TransactionCorrectionDialog'
 import PaymentGroupCorrectionDialog from '../components/PaymentGroupCorrectionDialog'
 import SplitExpenseModal from '../components/SplitExpenseModal'
+import SplitChangeRequests from '../components/SplitChangeRequests'
 import { toSplitPrefill, type SplitPrefill, type SplitPrefillRow } from '../lib/splitPrefill'
 import { safeBackendErrorMessage } from '../lib/safeErrorMessages'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -46,32 +47,48 @@ export default function Ledger() {
   const [editingGroup, setEditingGroup] = useState<string | null>(null)
   const [entryKinds, setEntryKinds] = useState<Map<string, EntryKind>>(() => new Map())
   const [splitEdit, setSplitEdit] = useState<SplitPrefill | null>(null)
+  // Changes to a split or a repayment go to the registered people involved for approval first.
+  const requestChange = async (entry: { id: string }, action: 'VOID' | 'UNDO' | 'EDIT', reason: string, repayments: number, proposed: unknown = null) => {
+    const rpc = action === 'UNDO' ? 'request_repayment_undo' : 'request_split_change'
+    const args = action === 'UNDO'
+      ? { p_request_id: crypto.randomUUID(), p_transaction_id: entry.id, p_reason: reason }
+      : { p_request_id: crypto.randomUUID(), p_transaction_id: entry.id, p_kind: action, p_reason: reason, p_include_repayments: repayments > 0, p_proposed: proposed }
+    const { data, error } = await supabase.rpc(rpc, args as never)
+    if (error) throw error
+    return data as { id: string; status: 'COMPLETED' | 'PENDING_APPROVAL' }
+  }
   const voidSplit = async (entry: { id: string }, repayments: number) => {
     const warning = repayments > 0 ? ` This split has ${repayments} repayment(s); they will be undone too.` : ''
-    if (!window.confirm(`Void this whole split bill? Every line and participant share is cancelled.${warning}`)) return
+    if (!window.confirm(`Void this whole split bill?${warning}`)) return
     const reason = window.prompt('Reason for voiding this split:', 'Entered in error')
     if (!reason?.trim()) return
     setEntryError('')
-    const { error } = await supabase.rpc('void_split_bill', { p_transaction_id: entry.id, p_reason: reason.trim(), p_include_repayments: repayments > 0 } as never)
-    if (error) setEntryError(safeBackendErrorMessage(error, 'This split could not be voided. Check its repayments and try again.'))
+    try {
+      const result = await requestChange(entry, 'VOID', reason.trim(), repayments)
+      if (result.status === 'PENDING_APPROVAL') window.alert('Sent for approval. The split stays until every registered participant accepts.')
+    } catch (error) { setEntryError(safeBackendErrorMessage(error, 'This split could not be voided. Check its repayments and try again.')) }
   }
   const undoRepayment = async (entry: { id: string }) => {
     if (!window.confirm('Undo this repayment? The amount goes back onto the debt and this entry is voided.')) return
     const reason = window.prompt('Reason for undoing this repayment:', 'Recorded by mistake')
     if (!reason?.trim()) return
     setEntryError('')
-    const { error } = await supabase.rpc('undo_repayment', { p_transaction_id: entry.id, p_reason: reason.trim() } as never)
-    if (error) setEntryError(safeBackendErrorMessage(error, 'This repayment could not be undone.'))
+    try {
+      const result = await requestChange(entry, 'UNDO', reason.trim(), 0)
+      if (result.status === 'PENDING_APPROVAL') window.alert('Sent for approval. The debt changes only if the registered person accepts.')
+    } catch (error) { setEntryError(safeBackendErrorMessage(error, 'This repayment could not be undone.')) }
   }
   const editParticipantSplit = async (entry: { id: string }, repayments: number) => {
     setEntryError('')
     const { data, error } = await supabase.rpc('split_prefill', { p_transaction_id: entry.id } as never)
     if (error || !data) { setEntryError(safeBackendErrorMessage(error, 'This split could not be opened for editing.')); return }
-    const warning = repayments > 0 ? ` Its ${repayments} repayment(s) will be undone and need recording again.` : ''
-    if (!window.confirm(`Editing voids this split and reopens it in Split a Bill so you can enter it again.${warning}`)) return
-    const { error: voidError } = await supabase.rpc('void_split_bill', { p_transaction_id: entry.id, p_reason: 'Replaced by a corrected split', p_include_repayments: repayments > 0 } as never)
-    if (voidError) { setEntryError(safeBackendErrorMessage(voidError, 'This split could not be voided for editing.')); return }
-    setSplitEdit(toSplitPrefill(data as SplitPrefillRow))
+    const reason = window.prompt('Reason for the correction (the people in this split will see it):', 'Corrected the split')
+    if (!reason?.trim()) return
+    try {
+      const result = await requestChange(entry, 'EDIT', reason.trim(), repayments, data)
+      if (result.status === 'COMPLETED') setSplitEdit(toSplitPrefill(data as SplitPrefillRow))
+      else window.alert('Sent for approval. Once everyone accepts, enter the corrected split from the requests above.')
+    } catch (error) { setEntryError(safeBackendErrorMessage(error, 'This split could not be opened for editing.')) }
   }
   const voidEntry = async (entry: { id: string }) => {
     if (!window.confirm('Mark this entry as entered in error? It stays in the audit history and stops affecting balances.')) return
@@ -316,6 +333,7 @@ export default function Ledger() {
                 </div>
               </div>
           ))}
+          <SplitChangeRequests />
           {entryError && <p role="alert" className="text-sm text-rose-300">{entryError}</p>}
           {editingGroup && <PaymentGroupCorrectionDialog transactionId={editingGroup} onCancel={() => setEditingGroup(null)} onSaved={() => setEditingGroup(null)} />}
           {splitEdit && <SplitExpenseModal isOpen initial={splitEdit} onClose={() => setSplitEdit(null)} onSuccess={() => {}} />}

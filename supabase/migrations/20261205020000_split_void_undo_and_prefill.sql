@@ -62,10 +62,10 @@ GRANT EXECUTE ON FUNCTION public.ledger_entry_kinds(uuid[]) TO authenticated;
 -- Cancels a whole split bill: every paying line and every participant share.
 -- A split with recorded repayments is refused unless p_include_repayments is true, in which
 -- case those repayments are voided too (they must be re-recorded afterwards).
-CREATE OR REPLACE FUNCTION private.void_split_bill(p_transaction_id uuid, p_reason text, p_include_repayments boolean)
+CREATE OR REPLACE FUNCTION private.apply_void_split(p_owner uuid, p_transaction_id uuid, p_reason text, p_include_repayments boolean)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE
-  v_user uuid := private.require_user();
+  v_user uuid := p_owner;
   v_group uuid;
   v_tx_ids uuid[];
   v_share_ids uuid[];
@@ -122,6 +122,13 @@ BEGIN
   RETURN v_count;
 END;
 $$;
+-- Called only from other SECURITY DEFINER functions, which pass a checked owner.
+REVOKE ALL ON FUNCTION private.apply_void_split(uuid, uuid, text, boolean) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION private.void_split_bill(p_transaction_id uuid, p_reason text, p_include_repayments boolean)
+RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+  SELECT private.apply_void_split(private.require_user(), p_transaction_id, p_reason, p_include_repayments);
+$$;
 REVOKE ALL ON FUNCTION private.void_split_bill(uuid, text, boolean) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION private.void_split_bill(uuid, text, boolean) TO authenticated;
 
@@ -133,10 +140,10 @@ REVOKE ALL ON FUNCTION public.void_split_bill(uuid, text, boolean) FROM PUBLIC, 
 GRANT EXECUTE ON FUNCTION public.void_split_bill(uuid, text, boolean) TO authenticated;
 
 -- Reverses one repayment: the share regains the amount repaid, and the repayment entry is voided.
-CREATE OR REPLACE FUNCTION private.undo_repayment(p_transaction_id uuid, p_reason text)
+CREATE OR REPLACE FUNCTION private.apply_undo_repayment(p_owner uuid, p_transaction_id uuid, p_reason text)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE
-  v_user uuid := private.require_user();
+  v_user uuid := p_owner;
   v_count integer;
 BEGIN
   IF length(btrim(COALESCE(p_reason, ''))) NOT BETWEEN 1 AND 200 THEN
@@ -171,6 +178,21 @@ BEGIN
   INSERT INTO private.transaction_corrections(owner_id, original_transaction_id, action, reason)
     VALUES (v_user, p_transaction_id, 'VOID', btrim(p_reason));
   RETURN v_count;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.apply_undo_repayment(uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
+
+-- A repayment to a registered person changes their debt, so it needs their approval (see split_change_approvals).
+CREATE OR REPLACE FUNCTION private.undo_repayment(p_transaction_id uuid, p_reason text)
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM public.obligation_payments AS op JOIN public.obligations AS o ON o.id = op.obligation_id
+     WHERE op.transaction_id = p_transaction_id AND o.debtor_profile_id IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'This repayment belongs to a registered person. Send an undo request instead' USING ERRCODE = '55000';
+  END IF;
+  RETURN private.apply_undo_repayment(private.require_user(), p_transaction_id, p_reason);
 END;
 $$;
 REVOKE ALL ON FUNCTION private.undo_repayment(uuid, text) FROM PUBLIC, anon, authenticated, service_role;

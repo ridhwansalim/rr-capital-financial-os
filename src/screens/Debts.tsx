@@ -11,6 +11,7 @@ import { usePageOwnerId, usePageSnapshot } from '../lib/pageData'
 import { formatIndiaDate } from '../lib/financeDate'
 import SplitExpenseModal from '../components/SplitExpenseModal'
 import SettleDebtModal from '../components/SettleDebtModal'
+import SplitChangeRequests from '../components/SplitChangeRequests'
 import RecordRepaymentsModal, { type RepaymentItem } from '../components/RecordRepaymentsModal'
 
 const NO_ITEMS: RepaymentItem[] = []
@@ -116,6 +117,7 @@ export default function Debts() {
     <div className="page-shell mx-auto w-full max-w-6xl animate-in fade-in duration-300 pb-32">
       <PageHeader title="Debts & IOUs" description="Track money you owe and are owed" icon={<Users className="text-indigo-400" />} action={<div className="flex gap-2"><label className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs text-slate-300"><Wallet className="h-3.5 w-3.5" /><AppSelect aria-label="Filter debts by split group" value={groupFilter} onChange={event => setGroupFilter(event.target.value)} className="max-w-32 bg-transparent py-2 text-xs text-inherit outline-none"><option value="all" className="text-slate-900">All groups</option>{groups.map(group => <option key={group.id} value={group.id} className="text-slate-900">{group.name}</option>)}</AppSelect></label><button type="button" onClick={() => setSplitOpen(true)} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-sm font-bold text-white hover:bg-emerald-400"><Plus className="h-4 w-4" /><span>Split Bill</span></button></div>} actionClassName="sm:w-auto" />
 
+      <SplitChangeRequests />
       <div className="people-debt-filters">
         <label><span>Find a person</span><input aria-label="Find a person" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search names..." /></label>
         <label><span>Balances</span><AppSelect aria-label="Filter people by balance" value={balanceFilter} onChange={e=>setBalanceFilter(e.target.value)}><option value="all">All people</option><option value="lent">Owed to you</option><option value="borrowed">You owe</option><option value="both">Both directions</option></AppSelect></label>
