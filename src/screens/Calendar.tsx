@@ -14,6 +14,7 @@ import { safeBackendErrorMessage, safeCaughtErrorMessage } from '../lib/safeErro
 import { useModalBack } from '../lib/useModalBack'
 import { formatIndiaDate, indiaDateInputToIso, monthlyInstallmentDate, toIndiaDateInputValue } from '../lib/financeDate'
 import InstallmentHistoryModal from '../components/InstallmentHistoryModal'
+import { solveEmiPlan, type EmiPlan, type EmiPlanInput } from '../lib/emiPlan'
 import { format } from 'date-fns'
 import PageHeader from '../components/PageHeader'
 import LiquidGlassSwitcher from '../components/ui/LiquidGlassSwitcher'
@@ -49,6 +50,15 @@ const monthIndex = (value: string) => {
   return year * 12 + month - 1
 }
 
+type EmiField = 'total' | 'monthly' | 'months' | 'start' | 'end'
+const EMI_FIELDS: EmiField[] = ['total', 'monthly', 'months', 'start', 'end']
+const planValue = (plan: EmiPlan, field: EmiField) => {
+  if (field === 'total') return String(plan.total)
+  if (field === 'monthly') return String(plan.monthly)
+  if (field === 'months') return String(plan.months)
+  return field === 'start' ? plan.start : plan.end
+}
+
 export default function Calendar() {
   const currentUserId=usePageOwnerId()
   const loadEngineData=useCallback(async()=>{
@@ -78,8 +88,11 @@ export default function Calendar() {
   const [newEmi, setNewEmi] = useState({ name: '', amount: '', account_id: '', credit_account_id: '' })
   const [principal, setPrincipal] = useState('')
   const [processingFee, setProcessingFee] = useState('')
-  const [startDate, setStartDate] = useState<Date | undefined>(() => new Date(`${toIndiaDateInputValue()}T12:00:00`))
+  const [startDate, setStartDate] = useState<Date | undefined>()
   const [endDate, setEndDate] = useState<Date | undefined>()
+  const [emiMonths, setEmiMonths] = useState('')
+  // Fields the calculator filled in (not typed), so a later edit can replace them.
+  const [emiDerived, setEmiDerived] = useState<Set<EmiField>>(() => new Set())
   const [payAccountId, setPayAccountId] = useState('')
   const initialPayAccount = useRef('')
   const [payCharges,setPayCharges] = useState('')
@@ -100,8 +113,10 @@ export default function Calendar() {
     setNewEmi({ name: '', amount: '', account_id: accounts[0]?.id || '', credit_account_id: '' })
     setPrincipal('')
     setProcessingFee('')
-    setStartDate(new Date(`${toIndiaDateInputValue()}T12:00:00`))
+    setStartDate(undefined)
     setEndDate(undefined)
+    setEmiMonths('')
+    setEmiDerived(new Set())
     setSelectedEntity(null)
     setNewShadowName('')
     setSearchQuery('')
@@ -111,7 +126,7 @@ export default function Calendar() {
   const emiFormDirty = Boolean(
     newEmi.name || newEmi.amount || principal || processingFee || selectedEntity || newShadowName || searchQuery ||
     emiType !== 'personal' || newEmi.account_id !== (accounts[0]?.id || '') || newEmi.credit_account_id ||
-    !startDate || format(startDate, 'yyyy-MM-dd') !== toIndiaDateInputValue() || endDate
+    startDate || endDate || emiMonths
   )
   useModalBack(isAddModalOpen, () => { resetEmiForm(); setIsAddModalOpen(false) }, emiFormDirty, 'Discard this recurring payment form?')
   useModalBack(!!payEmiData, () => setPayEmiData(null), payFormDirty, 'Discard this payment form?')
@@ -148,10 +163,52 @@ export default function Calendar() {
     return () => { active = false; clearTimeout(delayDebounceFn) }
   }, [searchQuery, selectedEntity, newShadowName, currentUserId])
 
+  const emiValues = (): Record<EmiField, string> => ({
+    total: principal,
+    monthly: newEmi.amount,
+    months: emiMonths,
+    start: startDate ? format(startDate, 'yyyy-MM-dd') : '',
+    end: endDate ? format(endDate, 'yyyy-MM-dd') : '',
+  })
+  // Fields left out of `only` are ignored, so the calculator can use just what the user typed.
+  const toPlanInput = (values: Record<EmiField, string>, only?: Set<EmiField>): EmiPlanInput => {
+    const pick = (field: EmiField) => (only && !only.has(field)) || values[field].trim() === '' ? null : values[field]
+    const amount = (field: 'total' | 'monthly' | 'months') => { const value = pick(field); return value === null ? null : Number(value) }
+    return { total: amount('total'), monthly: amount('monthly'), months: amount('months'), start: pick('start'), end: pick('end') }
+  }
+  const writeEmiField = (field: EmiField, value: string) => {
+    if (field === 'total') setPrincipal(value)
+    else if (field === 'monthly') setNewEmi(current => ({ ...current, amount: value }))
+    else if (field === 'months') setEmiMonths(value)
+    else if (field === 'start') setStartDate(value ? new Date(`${value}T12:00:00`) : undefined)
+    else setEndDate(value ? new Date(`${value}T12:00:00`) : undefined)
+  }
+  // Writes one edited field, then fills in whichever fields the typed ones determine.
+  const changeEmiField = (field: EmiField, value: string) => {
+    const values = { ...emiValues(), [field]: value }
+    const known = new Set<EmiField>(EMI_FIELDS.filter(name => name !== field && !emiDerived.has(name) && values[name].trim() !== ''))
+    if (value.trim() !== '') known.add(field)
+    const result = solveEmiPlan(toPlanInput(values, known))
+    const derived = new Set<EmiField>()
+    writeEmiField(field, value)
+    for (const name of EMI_FIELDS) {
+      if (known.has(name)) continue
+      if (result.ok) { writeEmiField(name, planValue(result.plan, name)); derived.add(name) }
+      else if (emiDerived.has(name)) writeEmiField(name, '')
+    }
+    setEmiDerived(derived)
+  }
+  const emiPlanView = solveEmiPlan(toPlanInput(emiValues()))
+  const emiHasInput = Boolean(principal || newEmi.amount || emiMonths || endDate)
+  const emiSummary = emiPlanView.ok
+    ? `${formatINR(emiPlanView.plan.monthly, 2)} × ${emiPlanView.plan.months} months = ${formatINR(emiPlanView.plan.repayable, 2)}${emiPlanView.plan.interest > 0 ? ` (${formatINR(emiPlanView.plan.interest, 2)} more than the principal)` : ''} · ${formatIndiaDate(emiPlanView.plan.start)} to ${formatIndiaDate(emiPlanView.plan.end)}`
+    : emiHasInput ? emiPlanView.message : ''
+
   const handleAddEMI = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!startDate) return alert("Start date is required.")
-    if (!endDate) return alert("End date is strictly required to generate the EMI progress tracker.")
+    const planResult = solveEmiPlan(toPlanInput(emiValues()))
+    if (!planResult.ok) return alert(planResult.message)
+    const plan = planResult.plan
     if (emiType !== 'personal' && !selectedEntity && !newShadowName.trim()) return alert('Select a person or choose Add as private contact below the search field.')
     setIsSubmitting(true)
 
@@ -162,7 +219,7 @@ export default function Calendar() {
       if (emiType === 'personal') {
         const payload = {
           owner_id: user.id, type: 'personal', name: newEmi.name,
-          amount: parseFloat(newEmi.amount), start_date: format(startDate, 'yyyy-MM-dd'), end_date: format(endDate, 'yyyy-MM-dd'),
+          amount: plan.monthly, start_date: plan.start, end_date: plan.end,
           initiator_account_id: newEmi.account_id || null, status: 'ACTIVE', owner_months_paid: 0,
           counterparty_months_paid: 0, credit_account_id: newEmi.credit_account_id || null
         }
@@ -188,8 +245,9 @@ export default function Calendar() {
         const { error: rpcError } = await supabase.rpc('propose_p2p_emi', {
           p_owner_id: user.id, p_counterparty_profile_id: finalProfileId, p_shadow_contact_id: finalShadowContactId,
           p_account_id: newEmi.account_id, p_type: emiType, p_name: newEmi.name,
-          p_total_principal: parseFloat(principal || '0'), p_processing_fee: parseFloat(processingFee || '0'),
-          p_monthly_amount: parseFloat(newEmi.amount), p_start_date: format(startDate, 'yyyy-MM-dd'), p_end_date: format(endDate, 'yyyy-MM-dd')
+          // The peer's debt is what the installments repay, interest included, so the last payment fits it.
+          p_total_principal: plan.repayable, p_processing_fee: parseFloat(processingFee || '0'),
+          p_monthly_amount: plan.monthly, p_start_date: plan.start, p_end_date: plan.end
         })
         if (rpcError) throw rpcError
       }
@@ -504,6 +562,11 @@ export default function Calendar() {
                 <input type="text" required placeholder="e.g., Phone installment" value={newEmi.name} onChange={(e) => setNewEmi({...newEmi, name: e.target.value})} className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
               </div>
 
+              <div data-fm-motion="recurring-field" className="fm-field flex flex-col space-y-1">
+                <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Principal (₹)</label>
+                <input type="number" step="0.01" placeholder="60000" value={principal} onChange={(e) => changeEmiField('total', e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
+              </div>
+
               <ModalPresence show={emiType !== 'personal'} className="fm-wide"><div className="fm-grid">
                   <div className="flex flex-col space-y-1 relative">
                     <label htmlFor="emi-person" className="text-xs font-semibold tracking-wide text-white/50 uppercase"><ModalChangeText text={emiType === 'lent' ? 'Who repays you?' : 'Who do you repay?'} /></label>
@@ -542,11 +605,7 @@ export default function Calendar() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
-                      <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Principal (₹)</label>
-                      <input type="number" step="0.01" required placeholder="60000" value={principal} onChange={(e) => setPrincipal(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
-                    </div>
+                  <div className="grid grid-cols-1 gap-2">
                     <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
                       <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Fee (₹)</label>
                       <input type="number" step="0.01" required placeholder="1500" value={processingFee} onChange={(e) => setProcessingFee(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
@@ -556,7 +615,12 @@ export default function Calendar() {
 
               <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
                 <label className="text-xs font-semibold tracking-wide text-indigo-400 uppercase">Monthly EMI (₹)</label>
-                <input type="number" step="0.01" required placeholder="5000" value={newEmi.amount} onChange={(e) => setNewEmi({...newEmi, amount: e.target.value})} className="app-emi-amount-input w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-rose-400 font-bold outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
+                <input type="number" step="0.01" placeholder="5000" value={newEmi.amount} onChange={(e) => changeEmiField('monthly', e.target.value)} className="app-emi-amount-input w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-rose-400 font-bold outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
+              </div>
+
+              <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
+                <label htmlFor="emi-months" className="text-xs font-semibold tracking-wide text-white/50 uppercase">Number of months</label>
+                <input id="emi-months" type="number" min="1" max="600" step="1" placeholder="12" value={emiMonths} onChange={(e) => changeEmiField('months', e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-indigo-500/50" disabled={isSubmitting} />
               </div>
 
               <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
@@ -568,16 +632,18 @@ export default function Calendar() {
               <div className="fm-grid fm-wide relative">
                 <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
                   <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">Start Date</label>
-                  <DateInput aria-label="Start Date" value={startDate?format(startDate,'yyyy-MM-dd'):''} onChange={event=>setStartDate(event.target.value?new Date(`${event.target.value}T12:00:00`):undefined)} disabled={isSubmitting}/>
+                  <DateInput aria-label="Start Date" value={startDate?format(startDate,'yyyy-MM-dd'):''} onChange={event=>changeEmiField('start', event.target.value)} disabled={isSubmitting}/>
 
                 </div>
 
                 <div data-fm-motion="recurring-field" className="flex flex-col space-y-1">
-                  <label className="text-xs font-semibold tracking-wide text-rose-400 uppercase">End Date *</label>
-                  <DateInput aria-label="End Date" required min={startDate?format(startDate,'yyyy-MM-dd'):undefined} value={endDate?format(endDate,'yyyy-MM-dd'):''} onChange={event=>setEndDate(event.target.value?new Date(`${event.target.value}T12:00:00`):undefined)} disabled={isSubmitting}/>
+                  <label className="text-xs font-semibold tracking-wide text-white/50 uppercase">End Date</label>
+                  <DateInput aria-label="End Date" min={startDate?format(startDate,'yyyy-MM-dd'):undefined} value={endDate?format(endDate,'yyyy-MM-dd'):''} onChange={event=>changeEmiField('end', event.target.value)} disabled={isSubmitting}/>
 
                 </div>
               </div>
+
+              {emiSummary && <p role={emiPlanView.ok ? 'status' : 'alert'} className={`fm-wide text-xs ${emiPlanView.ok ? 'text-emerald-300' : 'text-amber-300'}`}>{emiSummary}</p>}
 
               <ModalPresence show={emiType === 'personal'} className="fm-wide">
                   <div className="pt-3 space-y-1">

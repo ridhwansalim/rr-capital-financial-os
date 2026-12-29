@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && node scripts/build-web.mjs",
     "lint": "oxlint",
-    "test": "npm run test:dates && npm run test:offline && npm run test:edge-inputs && npm run test:reports && npm run test:dashboard-cash-flow && npm run test:dashboard-insights && npm run test:android-widgets && npm run test:budgets && npm run test:calculators && npm run test:account-health && npm run test:account-relations && npm run test:currency-format && npm run test:feature-flag-cache && npm run test:route-registry && npm run test:perry && npm run test:financial-health && npm run test:safe-errors && npm run test:telegram && npm run test:password-policy && npm run test:group-split && npm run test:native-oauth && npm run test:ota-updates && npm run test:app-version-manifest && npm run test:spotlight && npm run test:ai-connections && npm run test:financial-advice && npm run test:openrouter-return",
+    "test": "npm run test:dates && npm run test:offline && npm run test:edge-inputs && npm run test:reports && npm run test:dashboard-cash-flow && npm run test:dashboard-insights && npm run test:android-widgets && npm run test:budgets && npm run test:calculators && npm run test:account-health && npm run test:account-relations && npm run test:currency-format && npm run test:feature-flag-cache && npm run test:route-registry && npm run test:perry && npm run test:financial-health && npm run test:safe-errors && npm run test:telegram && npm run test:password-policy && npm run test:group-split && npm run test:native-oauth && npm run test:ota-updates && npm run test:app-version-manifest && npm run test:spotlight && npm run test:ai-connections && npm run test:financial-advice && npm run test:openrouter-return && npm run test:emi-plan",
     "test:android-widgets": "node --experimental-strip-types supabase/tests/android_widgets.test.mjs",
     "preview": "vite preview",
     "test:dates": "node --experimental-strip-types supabase/tests/finance_date.test.mjs",
@@ -47,7 +47,8 @@
     "build:web:deploy": "npm run build && node scripts/stage-android-release.mjs",
     "test:ai-connections": "node --experimental-strip-types supabase/tests/ai_connections.test.mjs && node --experimental-strip-types supabase/tests/ai_cloud_routes.test.mjs",
     "test:financial-advice": "node --experimental-strip-types supabase/tests/financial_advice.test.mjs && node --experimental-strip-types supabase/tests/ai_model_options.test.mjs",
-    "test:openrouter-return": "node --experimental-strip-types supabase/tests/openrouter_return.test.mjs"
+    "test:openrouter-return": "node --experimental-strip-types supabase/tests/openrouter_return.test.mjs",
+    "test:emi-plan": "node --experimental-strip-types supabase/tests/emi_plan.test.mjs"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "^10.0.0",
