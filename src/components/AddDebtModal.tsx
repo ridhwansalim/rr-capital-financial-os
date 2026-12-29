@@ -352,10 +352,15 @@ export default function AddDebtModal({ isOpen, onClose }: AddDebtModalProps) {
           </div>
 
           <div className="min-w-0 flex flex-col space-y-1" data-fm-motion="debt-account">
-              <label htmlFor="debt-account" className="text-xs font-semibold tracking-wide text-emerald-400 uppercase">
-                <ModalChangeText text={type === 'lent' ? 'Paid from' : 'Deposited to'}/>
-              </label>
-                <LiquidSwitch size="sm" label="Split across accounts" checked={splitAccounts} disabled={isSubmitting} onCheckedChange={setSplitAccountsOn} />
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="debt-account" className="text-xs font-semibold tracking-wide text-emerald-400 uppercase">
+                  <ModalChangeText text={type === 'lent' ? 'Paid from' : 'Deposited to'}/>
+                </label>
+                <span className="-my-1 flex shrink-0 items-center gap-2 text-xs text-[var(--muted)]">
+                  <span aria-hidden="true">Split</span>
+                  <LiquidSwitch size="sm" label="Split across accounts" checked={splitAccounts} disabled={isSubmitting} onCheckedChange={setSplitAccountsOn} />
+                </span>
+              </div>
                 {!splitAccounts && <AppSelect id="debt-account" aria-label="Debt account" required value={selectedAccount} onChange={(e) => { if (e.target.value === 'NEW') { setFundingCreateKey(null); setIsAddingAccount(true); return } setSelectedAccount(e.target.value) }} className="min-w-0 w-full bg-black/20 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-indigo-500/50 transition-colors appearance-none" disabled={isSubmitting}>
                   <option value="">Choose an account</option>
                   <optgroup label="Accounts">{accounts.map(acc => (

@@ -140,8 +140,23 @@ export default function SettingsWorkspace({ query, onQueryChange, dirty, modalOp
         else { target.tabIndex = -1; target.focus({ preventScroll: true }) }
       }
     })
+    // Panels above a linked section load later and push it down, so keep it in view until they settle or the user takes over.
+    const keepInView = new ResizeObserver(() => {
+      const target = document.getElementById(key)
+      if (!target || target.closest('[hidden]')) return
+      const top = target.getBoundingClientRect().top
+      if (top < 0 || top > 140) target.scrollIntoView({ block: 'start', behavior: 'instant' })
+    })
+    if (hashTarget && bodyRef.current) keepInView.observe(bodyRef.current)
+    const release = () => keepInView.disconnect()
+    const userInput = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+    userInput.forEach(name => window.addEventListener(name, release, { passive: true }))
+    const settled = setTimeout(release, 5000)
     const timer = setTimeout(() => document.querySelectorAll('.settings-anchor-target-pulse').forEach(element => element.classList.remove('settings-anchor-target-pulse','settings-updates-target-pulse')), 2100)
-    return () => { cancelAnimationFrame(frame); clearTimeout(timer) }
+    return () => {
+      cancelAnimationFrame(frame); clearTimeout(timer); clearTimeout(settled); release()
+      userInput.forEach(name => window.removeEventListener(name, release))
+    }
   }, [focusTarget, selected, searching, location.hash, location.key])
 
   return <div className={`settings-workspace ${active ? 'has-detail' : ''} ${searching ? 'is-searching' : ''}`}>

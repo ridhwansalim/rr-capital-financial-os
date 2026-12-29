@@ -229,7 +229,8 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
             <label className="account-create-field"><span>Type the account name to confirm</span><input type="text" value={historyDeleteName} onChange={event => setHistoryDeleteName(event.target.value)} disabled={isSubmitting} autoComplete="off" /></label>
           </> : <p>Accounts with linked financial history cannot be deleted.</p>}
         </div>
-        <footer className="account-create-footer account-edit-footer">
+        {/* Separate keys: reusing this button's DOM node would turn a Cancel click into a submit of the edit form. */}
+        <footer key="confirm-delete" className="account-create-footer account-edit-footer">
           <button type="button" disabled={isSubmitting} onClick={() => setIsConfirmingDelete(false)} className="account-edit-cancel">Cancel</button>
           <button type="button" onClick={() => void handleDelete()} disabled={isSubmitting || (hasLedgerHistory && historyDeleteName.trim() !== (account?.name || '').trim())} className="account-edit-confirm-delete">{isSubmitting ? <Loader2 size={19} className="animate-spin" /> : 'Delete account'}</button>
         </footer>
@@ -298,7 +299,7 @@ export default function EditAccountModal({ isOpen, onClose, onSuccess, account }
             </section>
           </ModalDisclosure>
         </form>
-        <footer className="account-create-footer account-edit-footer">
+        <footer key="edit-account" className="account-create-footer account-edit-footer">
           <button type="submit" form="edit-account-form" disabled={isSubmitting || !ledgerCheckComplete}>{isSubmitting ? <><Loader2 size={19} className="animate-spin" />Saving...</> : 'Save account'}</button>
           <button type="button" onClick={()=>setIsConfirmingDelete(true)} disabled={isSubmitting || !ledgerCheckComplete} aria-label="Delete account" title={hasLedgerHistory ? 'Delete the account and its ledger history (type the name to confirm).' : !ledgerCheckComplete ? 'Checking linked transactions.' : 'Delete account'} className="account-edit-delete"><Trash2 size={18} /></button>
         </footer>

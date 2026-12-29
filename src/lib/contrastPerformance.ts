@@ -30,5 +30,8 @@ export function createContrastScheduler(read: () => void, interval = 50) {
   }
   const themes = new MutationObserver(schedule)
   themes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-  return { schedule, dispose() { disposed = true; cancelAnimationFrame(frame); clearTimeout(timer); themes.disconnect() } }
+  // Data arrives after the first reading and changes what sits behind the controls without any scroll.
+  const content = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+  content?.observe(document.body)
+  return { schedule, dispose() { disposed = true; cancelAnimationFrame(frame); clearTimeout(timer); themes.disconnect(); content?.disconnect() } }
 }

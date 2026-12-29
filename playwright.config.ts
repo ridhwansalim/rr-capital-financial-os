@@ -17,6 +17,8 @@ export default defineConfig({
       ? { launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } }
       : {}),
     trace: 'retain-on-failure',
+    // On localhost the PWA worker reloads open pages, and its requests bypass page.route's synthetic backend.
+    serviceWorkers: 'block',
   },
   webServer: {
     command: 'node node_modules/vite/bin/vite.js build --mode test && node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 5191 --strictPort',

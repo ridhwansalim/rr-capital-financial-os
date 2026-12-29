@@ -839,6 +839,23 @@ function contrastRatio(foreground: string, background: string) {
   return (values[0] + 0.05) / (values[1] + 0.05)
 }
 
+/** Read a drawn pixel: glass surfaces are translucent, so their computed background is not what the eye sees. */
+async function renderedColor(control: import('@playwright/test').Locator, xRatio: number, yRatio: number) {
+  const image = (await control.screenshot()).toString('base64')
+  return control.page().evaluate(async ({ image, xRatio, yRatio }) => {
+    const picture = new Image()
+    picture.src = `data:image/png;base64,${image}`
+    await picture.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = picture.width
+    canvas.height = picture.height
+    const context = canvas.getContext('2d')!
+    context.drawImage(picture, 0, 0)
+    const [red, green, blue] = context.getImageData(Math.round(picture.width * xRatio), Math.round(picture.height * yRatio), 1, 1).data
+    return `rgb(${red}, ${green}, ${blue})`
+  }, { image, xRatio, yRatio })
+}
+
 async function expectModalSwitcherEven(switcher: import('@playwright/test').Locator) {
   const layout = await switcher.evaluate(element => {
     const track = element.getBoundingClientRect()
@@ -1016,6 +1033,8 @@ async function installSyntheticBackend(page: Page, themeMode: 'light' | 'dark' =
         'profile_labels',
         'search_users',
         'list_pending_account_invites',
+        'split_change_inbox',
+        'ledger_entry_kinds',
       ])
       if (!readOnlyRpcs.has(rpcName)) evidence.unexpectedRpcs.push(`${method} ${rpcName}`)
       if (rpcName === 'search_users') {
@@ -1481,6 +1500,7 @@ test('vault reveal: registered browser biometrics take priority over an existing
 })
 
 test('vault reveal: an inactive foreground view remasks after the existing timeout',async({page})=>{
+  test.setTimeout(60000) // The view hides itself after 30 seconds without activity.
   await installVaultRevealFixtures(page)
   await page.goto('/vaults')
   await page.locator('.vault-balance-toggle').first().click()
@@ -2012,7 +2032,7 @@ test('accounts polish: immediate local filters preserve full pool totals and res
   await expect(page.locator('.accounts-card')).toHaveCount(1)
   await expect(pool.getByRole('heading',{name:'Family Visa',exact:true})).toBeVisible()
   await expect(pool.locator('.accounts-shared-available dd .rr-motion-sr-only')).toHaveText(formatINR(45000))
-  await expect(pool.getByText('1 of 2 shown Ã‚Â· pool totals include all linked cards',{exact:true})).toBeVisible()
+  await expect(pool.getByText('1 of 2 shown · pool totals include all linked cards',{exact:true})).toBeVisible()
   await page.getByRole('button',{name:'Clear filters',exact:true}).click()
   await filter.selectOption('credit')
   await expect(page.locator('.accounts-card')).toHaveCount(3)
@@ -2046,7 +2066,7 @@ test('accounts polish: footer settings and account-specific edit actions remain 
   const bank=page.locator(`[id="account-${syntheticAccountId}"]`)
   await expect(bank.getByRole('button',{name:'Account settings',exact:true})).toBeVisible()
   await bank.getByRole('button',{name:'Account settings',exact:true}).click()
-  await expect(bank.getByLabel('Minimum balance (Ã¢â€šÂ¹)')).toHaveValue('1000')
+  await expect(bank.getByLabel('Minimum balance (₹)')).toHaveValue('1000')
   await bank.getByRole('button',{name:'Cancel',exact:true}).click()
   await expect(bank.getByRole('button',{name:'Record deduction / fee',exact:true})).toBeVisible()
   await bank.getByRole('button',{name:'Edit Synthetic primary bank',exact:true}).click()
@@ -2054,7 +2074,7 @@ test('accounts polish: footer settings and account-specific edit actions remain 
   await expect(editor.getByLabel('Account name',{exact:true})).toHaveValue('Synthetic primary bank')
   await editor.getByRole('button',{name:'Close',exact:true}).click()
   const joint=page.locator(`[id="account-${rows[2].id}"]`)
-  await expect(joint.getByText('Joint Ã‚Â· Family Co-owner',{exact:true})).toBeVisible()
+  await expect(joint.getByText('Joint · Family Co-owner',{exact:true})).toBeVisible()
   await expect(joint.getByRole('button',{name:/^Edit /})).toHaveCount(0)
   expect(evidence.tableMutations).toEqual([]);expect(evidence.unexpectedRpcs).toEqual([]);expect(evidence.unexpectedOrigins).toEqual([])
 })
@@ -2157,7 +2177,7 @@ test('page snapshots: financial routes load and return within one authenticated 
   test.setTimeout(120000)
   const evidence=await installSyntheticBackend(page,'light')
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message))
-  const routes=[['/accounts','Accounts'],['/ledger','Transactions'],['/chittis','Chitti / ROSCA'],['/debts','Debts & IOUs'],['/calendar','Calendar & EMIs'],['/contacts','Shadow Contacts'],['/budgets','Budgets'],['/savings-goals','Savings goals'],['/shopping-lists','Shopping lists'],['/financial-health','Financial wellness'],['/reports','Reports'],['/notifications','Notifications & approvals']]
+  const routes=[['/accounts','Accounts'],['/ledger','Transactions'],['/chittis','Chitti / ROSCA'],['/debts','Debts & IOUs'],['/calendar','Calendar & EMIs'],['/contacts','Shadow Contacts'],['/budgets','Budgets'],['/savings-goals','Savings'],['/shopping-lists','Shopping lists'],['/financial-health','Financial wellness'],['/reports','Reports'],['/notifications','Notifications & approvals']]
   await page.goto('/accounts')
   for(const width of [1440,390]){
     await page.setViewportSize({width,height:900})
@@ -2207,6 +2227,7 @@ test('desktop navigation uses the Settings module hub and logo opens the creator
   })
   await page.evaluate(() => window.dispatchEvent(new Event('scroll')))
   await expect(creator).toHaveAttribute('data-contrast', 'dark-ink')
+  await expect(creator.locator('.creator-profile-adaptive-copy').first()).toHaveCSS('color', 'rgb(255, 255, 255)')
   await page.locator('#creator-contrast-test-surface').evaluate(element => {
     const surface = element as HTMLElement
     surface.style.transition = 'none'
@@ -2243,7 +2264,8 @@ test('desktop navigation uses the Settings module hub and logo opens the creator
   expect(glassSurface.boxShadow).toContain('inset')
   expect(glassSurface.topHighlight).toContain('linear-gradient')
   expect(glassSurface.edgeHighlight).toContain('linear-gradient')
-  expect(glassSurface.adaptiveColor).toBe('rgb(255, 255, 255)')
+  // The last sampled surface was light, so the copy must be dark.
+  expect(glassSurface.adaptiveColor).toBe('rgb(20, 20, 19)')
   expect(glassSurface.adaptiveBlend).toBe('normal')
   expect(glassSurface.pointerHighlight).not.toContain('radial-gradient')
   await creator.hover({ position: { x: 80, y: 80 } })
@@ -2268,9 +2290,13 @@ test('desktop navigation uses the Settings module hub and logo opens the creator
 
   await primary.getByRole('link', { name: 'Settings' }).click()
   await expect(page).toHaveURL(/\/settings$/)
-  await expect(page.getByRole('heading', { name: 'Workspace & modules' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Analytics, Planning & Wellness' }).getByRole('link', { name: 'Reports' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Vaults, Directory & Sync' }).getByRole('link', { name: 'Accounts' })).toBeVisible()
+  await page.getByRole('button', { name: 'Open all pages' }).click()
+  const allPages = page.getByRole('dialog', { name: 'All pages' })
+  await expect(allPages.getByRole('link', { name: 'Reports', exact: true })).toBeVisible()
+  await expect(allPages.getByRole('link', { name: 'Accounts', exact: true })).toBeVisible()
+  await allPages.getByRole('button', { name: 'Close all pages' }).click()
+  await expect(allPages).toBeHidden()
+  await page.goto('/settings?section=appearance')
   await expect(page.getByRole('button', { name: 'Customize navigation shortcuts' })).toContainText('2/3 mobile shortcuts')
   await page.getByRole('button', { name: 'Customize navigation shortcuts' }).click()
   const layoutDialog = page.getByRole('dialog', { name: 'Customize navigation shortcuts' })
@@ -2287,11 +2313,11 @@ test('desktop navigation uses the Settings module hub and logo opens the creator
   await expect(viewportTabs.getByRole('tab', { name: /Desktop/ })).toHaveAttribute('aria-selected', 'true')
   await expect.poll(() => viewportTabs.evaluate(element => Number.parseFloat(getComputedStyle(element).getPropertyValue('--cap-x')))).not.toBe(mobileCapX)
   const desktopTab = viewportTabs.getByRole('tab', { name: /Desktop/ })
-  await expect(desktopTab.locator('.navbar-viewport-switcher__count')).toHaveText('3 / 10')
+  await expect(desktopTab.locator('.navbar-viewport-switcher__count .fm-change-text-visible')).toHaveText('3 / 10')
   await page.setViewportSize({ width: 1024, height: 900 })
-  await expect(desktopTab.locator('.navbar-viewport-switcher__count')).toHaveText('3 / 10')
+  await expect(desktopTab.locator('.navbar-viewport-switcher__count .fm-change-text-visible')).toHaveText('3 / 10')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await expect(desktopTab.locator('.navbar-viewport-switcher__count')).toHaveText('3 / 10')
+  await expect(desktopTab.locator('.navbar-viewport-switcher__count .fm-change-text-visible')).toHaveText('3 / 10')
   await expect.poll(() => viewportTabs.evaluate(element => Number.parseFloat(getComputedStyle(element).getPropertyValue('--cap-w')))).toBeGreaterThan(0)
   await viewportTabs.getByRole('tab', { name: /Mobile/ }).click()
   await expect(viewportTabs.getByRole('tab', { name: /Mobile/ })).toHaveAttribute('aria-selected', 'true')
@@ -2325,19 +2351,15 @@ test('desktop navigation uses the Settings module hub and logo opens the creator
   await page.reload()
   await expect(page.getByRole('link', { name: 'Accounts' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Ledger' })).toHaveCount(0)
-  await primary.getByRole('link', { name: 'Settings' }).click()
-  await expect(page.getByRole('heading', { name: 'Workspace & modules' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Customize navigation shortcuts' })).toBeVisible()
   await page.goto('/settings?section=appearance')
   await expect(primary.getByRole('link', { name: 'Accounts' })).toBeVisible()
   await expect(primary.getByRole('link', { name: 'Ledger' })).toHaveCount(0)
-  await expect(page.getByRole('region', { name: 'Core Operations & Daily Flow' }).getByRole('link', { name: 'Ledger' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Vaults, Directory & Sync' }).getByRole('link', { name: 'Accounts' })).toHaveCount(0)
-  await page.getByRole('region', { name: 'Analytics, Planning & Wellness' }).getByRole('link', { name: 'Reports' }).click()
-  await expect(page.getByRole('navigation', { name: 'Workspace breadcrumb' })).toContainText('Analytics, Planning & Wellness')
-  await expect(page.getByRole('button', { name: /Move to Navbar/ })).toBeVisible()
-  await page.getByRole('button', { name: /Move to Navbar/ }).click()
-  await expect(primary.getByRole('link', { name: 'Reports' })).toBeVisible()
+  // An unpinned page stays reachable from All pages.
+  await page.getByRole('button', { name: 'Open all pages' }).click()
+  await expect(allPages.getByRole('link', { name: 'Ledger', exact: true })).toBeVisible()
+  await allPages.getByRole('link', { name: 'Reports', exact: true }).click()
+  await expect(page).toHaveURL(/\/reports$/)
+  await expect(allPages).toBeHidden()
   await primary.getByRole('link', { name: 'Dashboard' }).click()
   await expect(primary.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page')
   const addButton = page.locator('button.app-desktop-fab')
@@ -2893,16 +2915,23 @@ test('mobile navigation keeps three custom slots and exposes Settings plus notif
 
   const dashboardHeading = page.getByRole('heading', { name: 'Financial overview' })
   await expect(dashboardHeading).toBeVisible()
-  const mobileHeaderGap = await page.locator('.app-page-header').evaluate(element => element.getBoundingClientRect().top - element.closest('main')!.getBoundingClientRect().top)
-  expect(mobileHeaderGap).toBeLessThan(8)
+  // The dashboard selection bar sits first; the page header follows it without a wasted gap.
+  const mobileHeaderGap = await page.locator('.app-page-header').evaluate(element => element.getBoundingClientRect().top - document.querySelector('.dashboard-selection-nav')!.getBoundingClientRect().bottom)
+  expect(mobileHeaderGap).toBeGreaterThanOrEqual(0)
+  expect(mobileHeaderGap).toBeLessThan(20)
   const mobileContextTop = await page.locator('.app-mobile-context').evaluate(element => element.getBoundingClientRect().top)
   const mobileContextHeight = await page.locator('.app-mobile-context').evaluate(element => element.getBoundingClientRect().height)
-  const mobileMainTop = await page.locator('main.app-main').evaluate(element => element.getBoundingClientRect().top)
+  const mobileMainOffset = await page.locator('main.app-main').evaluate(element => element.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(element).paddingTop))
   expect(mobileContextTop).toBe(0)
-  expect(mobileMainTop).toBe(mobileContextHeight)
+  expect(mobileMainOffset).toBe(mobileContextHeight)
   expect(await page.locator('.liquid-toggle-filters').evaluate(element => element.getBoundingClientRect().height)).toBe(0)
 
   const mobile = page.getByRole('navigation', { name: 'Mobile navigation' })
+  // The dock ink must suit the cards behind it as soon as they load, before any scroll.
+  await expect.poll(async () => {
+    const ink = await mobile.getByRole('link', { name: 'Ledger' }).evaluate(element => getComputedStyle(element).color)
+    return contrastRatio(ink, await renderedColor(mobile, 0.385, 0.5))
+  }).toBeGreaterThanOrEqual(4.5)
   await expect(page.locator('.app-mobile-context').getByRole('link', { name: 'Notifications and approvals' })).toBeVisible()
   await expect(page.locator('.app-mobile-context').getByRole('link', { name: 'Settings' })).toBeVisible()
   await expect(mobile.getByRole('link', { name: 'Settings' })).toHaveCount(0)
@@ -2920,8 +2949,8 @@ test('mobile navigation keeps three custom slots and exposes Settings plus notif
   await page.locator('.app-mobile-context').getByRole('link', { name: 'Notifications and approvals' }).click()
   await expect(page).toHaveURL(/\/notifications$/)
   await expect(page.getByRole('heading', { name: 'Notifications & approvals' })).toBeVisible()
-  await expect(page.getByRole('tab', { name: /Pending Approvals/ })).toBeVisible()
-  await page.getByRole('tab', { name: /Actionable Alerts/ }).click()
+  await expect(page.getByRole('tab', { name: /Approvals/ })).toBeVisible()
+  await page.getByRole('tab', { name: /Alerts/ }).click()
   await expect(page.getByText('No actionable alerts')).toBeVisible()
   await page.goto('/')
   await page.setViewportSize({ width: 375, height: 667 })
@@ -3031,10 +3060,14 @@ test('mobile navigation keeps three custom slots and exposes Settings plus notif
     }
   })
   for (const pair of lightContrast.labels) expect(contrastRatio(pair.foreground, pair.background), JSON.stringify(pair)).toBeGreaterThanOrEqual(4.5)
-  for (const pair of [...lightContrast.icons, lightContrast.fab]) expect(contrastRatio(pair.foreground, pair.background), JSON.stringify(pair)).toBeGreaterThanOrEqual(3)
+  // Average the glass on the four sides of the icon; its highlight makes one side brighter than the others.
+  const besideIcon = await Promise.all([[0.5, 0.36], [0.64, 0.5], [0.5, 0.64], [0.36, 0.5]].map(([x, y]) => renderedColor(addButton, x, y)))
+  const glass = [0, 1, 2].map(channel => Math.round(besideIcon.reduce((sum, color) => sum + Number(color.match(/\d+/g)![channel]), 0) / besideIcon.length))
+  const fabContrast = { foreground: lightContrast.fab.foreground, background: `rgb(${glass.join(', ')})` }
+  for (const pair of [...lightContrast.icons, fabContrast]) expect(contrastRatio(pair.foreground, pair.background), JSON.stringify(pair)).toBeGreaterThanOrEqual(3)
   await page.locator('.app-mobile-context').getByRole('link', { name: 'Settings' }).click()
   await expect(page).toHaveURL(/\/settings$/)
-  await expect(page.getByRole('heading', { name: 'Workspace & modules' })).toBeVisible()
+  await page.goto('/settings?section=appearance')
   await page.getByRole('button', { name: 'Customize navigation shortcuts' }).click()
   const mobileLayoutDialog = page.getByRole('dialog', { name: 'Customize navigation shortcuts' })
   await expect(mobileLayoutDialog.getByText(/Current viewport.*Mobile/)).toBeVisible()
@@ -3056,12 +3089,10 @@ test('mobile navigation keeps three custom slots and exposes Settings plus notif
   await expect(mobile.getByRole('link', { name: 'Ledger' })).toBeVisible()
   await expect(mobile.getByRole('link', { name: 'Accounts' })).toBeVisible()
   await expect(page.locator('.app-mobile-context').getByRole('link', { name: 'Settings' })).toBeVisible()
-  const analytics = page.getByRole('region', { name: 'Analytics, Planning & Wellness' })
-  await expect(analytics.getByRole('link', { name: 'Reports' })).toBeVisible()
-  await analytics.getByRole('link', { name: 'Reports' }).click()
-  await expect(page).toHaveURL(/\/reports$/)
-  await expect(page.getByRole('navigation', { name: 'Workspace breadcrumb' })).toContainText('Analytics, Planning & Wellness')
   await expect(page.locator('.app-mobile-context').getByRole('link', { name: 'Settings' })).toHaveClass(/is-active/)
+  await page.getByRole('button', { name: 'Open more pages' }).click()
+  await page.getByRole('dialog', { name: 'More pages' }).getByRole('link', { name: 'Reports', exact: true }).click()
+  await expect(page).toHaveURL(/\/reports$/)
   await page.goto('/')
   await expect(page.locator('.app-mobile-context')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
@@ -3244,7 +3275,7 @@ test('Settings still loads profile preferences while the Telegram status migrati
   })
 
   await page.goto('/settings?section=integrations')
-  await expect(page.getByRole('heading', { name: 'AI & Integrations' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^AI assistants/ })).toBeVisible()
   await expect(page.getByText('Telegram link status is unavailable until the security update is applied.')).toBeVisible()
   await expect(page.getByText('Connect your private Telegram chat for alerts.')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Link Telegram' })).toBeVisible()
@@ -3591,9 +3622,9 @@ test('light-theme account and recurring modals keep helper copy legible', async 
   await page.goto('/calendar')
   await page.getByRole('button', { name: /Add Recurring/ }).click()
   const recurringDialog = page.locator('.financial-modal--recurring')
-  const subtitle = recurringDialog.getByText('Set the payment, dates, and account')
-  await expect(subtitle).toBeVisible()
-  await expect(subtitle).toHaveCSS('color', 'rgb(108, 106, 100)')
+  const fieldLabel = recurringDialog.getByText('Name / Item', { exact: true })
+  await expect(fieldLabel).toBeVisible()
+  await expect(fieldLabel).toHaveCSS('color', 'rgb(20, 20, 19)')
 })
 
 test('transaction before its account opening date is rejected before an outbox or network write', async ({ page }) => {
@@ -3742,6 +3773,8 @@ test('offline queue upgrades legacy v6 records and redacts stored diagnostics', 
   expect(JSON.stringify(migrated.row)).not.toContain('must-not-survive')
 })
 
+test.describe('with the PWA worker allowed, so a failed registration is reported', () => {
+test.use({ serviceWorkers: 'allow' })
 test('all application pages render from synthetic data on desktop and mobile without page-load writes', async ({ page }) => {
   test.setTimeout(120_000)
   const evidence = await installSyntheticBackend(page)
@@ -3830,6 +3863,7 @@ test('all application pages render from synthetic data on desktop and mobile wit
   expect(evidence.unexpectedRpcs).toEqual([])
   expect(browserErrors).toEqual([])
 })
+})
 
 test('financial workspaces render safely for the reset owner with no finance rows', async ({ page }) => {
   const evidence = await installSyntheticBackend(page, 'dark', true)
@@ -3893,19 +3927,19 @@ test('motion: counters finish exactly and do not reset on financial refresh', as
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/accounts')
   const first = page.locator('[data-rr-motion-number]').first()
-  await expect(first.locator('.rr-motion-sr-only')).toHaveText('Ã¢â€šÂ¹68,750.00')
-  await expect(first.locator('.rr-motion-number__shown')).toHaveText('Ã¢â€šÂ¹68,750.00')
+  await expect(first.locator('.rr-motion-sr-only')).toHaveText('₹68,750.00')
+  await expect(first.locator('.rr-motion-number__shown')).toHaveText('₹68,750.00')
   await page.evaluate(() => {
     const state = window as unknown as { rrCounterReset: boolean; rrObserver: MutationObserver }
     state.rrCounterReset = false
     state.rrObserver = new MutationObserver(() => {
       const shown = document.querySelector('[data-rr-motion-number] .rr-motion-number__shown')
-      if (shown && shown.textContent !== 'Ã¢â€šÂ¹68,750.00') state.rrCounterReset = true
+      if (shown && shown.textContent !== '₹68,750.00') state.rrCounterReset = true
     })
     state.rrObserver.observe(document.querySelector('main')!, { subtree: true, childList: true, characterData: true })
     window.dispatchEvent(new Event('rr:financial-data-changed'))
   })
-  await expect(first.locator('.rr-motion-number__shown')).toHaveText('Ã¢â€šÂ¹68,750.00')
+  await expect(first.locator('.rr-motion-number__shown')).toHaveText('₹68,750.00')
   await page.waitForTimeout(1500)
   expect(await page.evaluate(() => {
     const state = window as unknown as { rrCounterReset: boolean; rrObserver: MutationObserver }
@@ -3923,7 +3957,7 @@ test('motion: reduced motion and unsupported reveal keep narrow mobile values ex
   await page.addInitScript(() => Object.defineProperty(document, 'startViewTransition', { value: undefined, configurable: true }))
   await page.goto('/accounts')
   const first = page.locator('[data-rr-motion-number]').first()
-  await expect(first.locator('.rr-motion-number__shown')).toHaveText('Ã¢â€šÂ¹68,750.00')
+  await expect(first.locator('.rr-motion-number__shown')).toHaveText('₹68,750.00')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   await page.goto('/settings?section=appearance')
   await page.getByRole('radio', { name: 'Dark', exact: true }).click()
@@ -3971,7 +4005,7 @@ test('motion: returning from Visuals replays Data entrances and counters on desk
     await expect(total).toBeVisible()
     await page.waitForTimeout(2100)
     const exact = await total.innerText()
-    expect(exact).not.toMatch(/^[-]?Ã¢â€šÂ¹0\.00$/)
+    expect(exact).not.toMatch(/^[-]?₹0\.00$/)
     for (let cycle = 0; cycle < 2; cycle++) {
       await page.getByRole('tab', { name: 'Visuals', exact: true }).click()
       await expect(page.locator('.dashboard-visual-suite')).toBeVisible()
@@ -4128,7 +4162,7 @@ test('compact layout: full negative crore values remain readable and privacy sti
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
-  await expect(page.locator('.ed-networth .ed-total')).toContainText('-Ã¢â€šÂ¹9,87,65,432.10')
+  await expect(page.locator('.ed-networth .ed-total')).toContainText('-₹9,87,65,432.10')
   const clipped = await page.locator('.ed-networth .ed-total, .dashboard-currency-value').evaluateAll(elements => elements.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className))
   expect(clipped).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
@@ -4236,7 +4270,7 @@ test('navigation cleanup: fixed utilities, no duplicate shortcuts and vertical l
   await expect(page.locator('.workspace-header-context')).toHaveCount(0)
   await expect(page.locator('.workspace-utility-header').getByRole('button', { name: /Open.*pages/ })).toHaveCount(0)
   await expect(page.locator('.workspace-rail-expand')).toBeHidden()
-  await expect(page.getByText('RR CAPITAL Ã‚Â· YOUR MONEY', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('RR CAPITAL · YOUR MONEY', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Balances, commitments, and cash flow.', { exact: true })).toHaveCount(0)
   const nav = page.getByRole('navigation', { name: 'Primary navigation' })
   await expect(nav).toHaveAttribute('data-cap-ready', 'true')
@@ -4307,7 +4341,8 @@ test('page toolbar: readable dashboard controls and page-specific actions withou
   await expect(bank).toBeVisible()
   for(const theme of ['light','dark']) {
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme)
-    await expect.poll(()=>bank.evaluate(el=>getComputedStyle(el).color)).toBe(await header.evaluate(el=>getComputedStyle(el).color))
+    // Compare live: both colours fade when the theme changes.
+    await expect.poll(async()=>await bank.evaluate(el=>getComputedStyle(el).color)===await header.evaluate(el=>getComputedStyle(el).color)).toBe(true)
   }
   await page.goto('/accounts')
   await expect(header.getByRole('button',{name:'Add Account',exact:true})).toBeVisible()
@@ -4635,7 +4670,7 @@ test('smooth layout: schedules spans the ledger width in Flow and Saving Pace', 
   expect(r.schedules.top).toBe(flow.schedules.top)
   expect(r.schedules.height).toBe(flow.schedules.height)
   expect(r.hero.height).toBe(flow.hero.height)
-  await page.locator('[aria-label="Account filters"]').getByRole('tab', { name: 'Credit', exact: true }).click()
+  await page.locator('[aria-label="Account filters"]').getByRole('tab', { name: 'Credit & loans', exact: true }).click()
   await page.locator('[aria-label="Transaction filters"]').getByRole('tab', { name: 'Transfers', exact: true }).click()
   const empty = await geometry()
   expect(empty.accounts.height).toBe(flow.accounts.height)
@@ -4713,7 +4748,8 @@ for (const theme of ['light', 'dark'] as const) test('daily counts: hidden scrol
   await page.route('**/rest/v1/transaction_categories?*', route => fulfillJson(route, Array.from({ length: 6 }, (_, i) => ({ id: 'daily-category-' + i, name: 'Daily count category ' + i }))))
   await page.goto('/')
   await page.getByRole('tab', { name: 'Visuals', exact: true }).click()
-  const start = new Date(Date.now() - 364 * 86400000).toISOString().slice(0, 10)
+  const indiaDate = (daysAgo: number) => new Date(Date.now() - daysAgo * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  const start = indiaDate(364)
   await page.getByLabel('From date', { exact: true }).fill(start)
   await expect(page.locator('.visual-intelligence-grid')).toHaveAttribute('data-range-loading', 'false')
   await page.getByRole('button', { name: /Explore your cash flow/ }).click()
@@ -4749,7 +4785,7 @@ for (const theme of ['light', 'dark'] as const) test('daily counts: hidden scrol
     await activity.screenshot({ path: '.qa-checkpoints/daily-counts-' + theme + '-' + width + '.png' })
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
-  const shorter = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10)
+  const shorter = indiaDate(6)
   await page.getByLabel('From date', { exact: true }).fill(shorter)
   await activity.scrollIntoViewIfNeeded()
   await expect(activity.locator('.rr-activity-grid button')).toHaveCount(7)
@@ -4926,7 +4962,11 @@ test('compact account editor: credit sharing, ownership selection and history sa
     await page.getByRole('button',{name:'Edit Synthetic Visa card',exact:true}).click()
     const modal=page.getByRole('dialog',{name:'Edit account'})
     await expect(modal.getByRole('button',{name:'Save account',exact:true})).toBeEnabled()
-    await expect(modal.getByRole('button',{name:'Used in ledger',exact:true})).toBeDisabled()
+    await modal.getByRole('button',{name:'Delete account',exact:true}).click()
+    await expect(modal.locator('.account-edit-confirm-delete')).toBeDisabled()
+    await modal.getByLabel('Type the account name to confirm').fill('Synthetic Visa')
+    await expect(modal.locator('.account-edit-confirm-delete')).toBeDisabled()
+    await modal.getByRole('button',{name:'Cancel',exact:true}).click()
     await expect(modal.getByLabel('Account type',{exact:true})).toBeDisabled()
     await expect(modal.getByLabel('Credit limit sharing')).toContainText('Other solo card')
     await modal.getByLabel('Credit limit sharing').selectOption(choice==='pool'?`group:${groupId}`:`card:${otherId}`)
@@ -5118,7 +5158,7 @@ for(const theme of ['light','dark'] as const) for(const width of [1366,390,320])
  expect(fit.left).toBeGreaterThanOrEqual(0);expect(fit.right).toBeLessThanOrEqual(width);expect(fit.top).toBeGreaterThanOrEqual(0);expect(fit.bottom).toBeLessThanOrEqual(width===320?568:844);expect(fit.horizontal).toBeLessThanOrEqual(1);expect(fit.scrollbar).toBe('none')
  await menu.screenshot({path:`.qa-checkpoints/debt-account-universal-menu-${theme}-${width}.png`})
  await page.keyboard.press('Escape');await expect(menu).toHaveCount(0);await expect(modal).toBeVisible()
- await account.focus();await page.keyboard.press('End');await page.keyboard.press('Enter');await expect(menu).toHaveCount(0)
+ await account.focus();await page.keyboard.press('End');await page.keyboard.press('ArrowUp');await page.keyboard.press('Enter');await expect(menu).toHaveCount(0)
  await modal.getByRole('button',{name:'I borrowed',exact:true}).click();await expect(modal.locator('label[for="debt-account"] .fm-change-text-visible')).toHaveText('Deposited to');await account.click();await expect(menu).toBeVisible();await page.keyboard.press('Escape')
  const person=modal.getByLabel('Person',{exact:true});await person.fill('Universal person')
  const peopleMenu=page.getByRole('listbox',{name:'People or contacts',exact:true});await expect(peopleMenu).toBeVisible();await expect(peopleMenu).toHaveClass(/rr-dropdown-panel/)
@@ -5187,7 +5227,8 @@ test('platform dropdowns: mobile touch uses the shared menu and preserves native
 for(const theme of ['light','dark'] as const) for(const width of [1366,390]) test(`platform dropdowns: page filters and preferences remain contained ${theme} ${width}`,async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});await page.setViewportSize({width,height:844})
  const {evidence,rows}=await installVaultDetailFixtures(page,theme,0)
- for(const path of ['/accounts','/debts','/reports','/budgets','/settings',`/vaults/${rows[0].id}`]){
+ await page.addInitScript(()=>localStorage.setItem('financial_os_autolock','true'))
+ for(const path of ['/accounts','/debts','/reports','/budgets','/settings?section=security',`/vaults/${rows[0].id}`]){
   await page.goto(path)
   const controls=page.locator('select.rr-select-native:visible')
   await expect.poll(()=>controls.count(),{message:`${path} exposes its shared selectors`}).toBeGreaterThan(0)
@@ -5243,7 +5284,8 @@ for(const theme of ['light','dark'] as const) for(const width of [1366,390]) tes
  const reveal=await leaf.evaluate(el=>{const a=el.getAnimations()[0];return {duration:a?.effect?.getTiming().duration,frames:(a?.effect as KeyframeEffect)?.getKeyframes()}})
  expect(reveal.duration).toBe(600);expect(reveal.frames?.[0].clipPath).toBe('inset(0px 100% 0px 0px)')
  expect(await modal.locator('#debt-person').evaluate(el=>el.getAnimations().length)).toBe(0)
- expect(await account.locator('..').evaluate(el=>el.getAnimations({subtree:true}).length)).toBe(0)
+ // Scripted motion only: CSS colour transitions on the control are not movement.
+ expect(await account.locator('..').evaluate(el=>el.getAnimations({subtree:true}).filter(a=>!(a instanceof CSSTransition)).length)).toBe(0)
 
  for(const mode of ['lent','borrowed','lent','borrowed']){await modal.locator(`[data-glass-key="${mode}"]`).click();await expect(modal.locator(`[data-glass-key="${mode}"]`)).toHaveClass(/is-active/);await expect(amount).toHaveValue('25000');await expect(description).toHaveValue('Preserved direction draft');await expect(account).toHaveValue(chosen);await expect(modal.locator('#debt-occurrence-date')).toHaveValue(date);expect(await amount.evaluate(el=>(el as any).__sameDraftNode)).toBe(true)}
  await expect(modal.locator('label[for="debt-account"] .fm-change-text-visible')).toHaveText('Deposited to')
@@ -5483,7 +5525,7 @@ test('settings redesign: desktop categories retain every group with theme contra
  const nav=page.getByRole('navigation',{name:'Settings categories'})
  await expect(nav.getByRole('button')).toHaveCount(6)
  await expect(page.getByRole('heading',{name:'Workspace & modules',exact:true})).toHaveCount(0)
- const panels=[['Profile','Profile & Identity'],['Appearance','Appearance'],['Security','Security Preferences'],['Features','Optional features'],['Integrations','AI & Integrations'],['Updates','App Version & Updates']]
+ const panels=[['Profile','Profile & Identity'],['Appearance','Appearance'],['Security','Security Preferences'],['Features','Optional features'],['Integrations',/^AI assistants/],['Updates','App Version & Updates']]
  for(const [category,heading] of panels){
   await nav.getByRole('button',{name:new RegExp('^'+category)}).click()
   await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible()
