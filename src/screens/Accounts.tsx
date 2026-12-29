@@ -1,7 +1,7 @@
 import AppSelect from '../components/ui/AppSelect'
 import '../styles/vault-detail.css'
 import AnimatedNumber from '../components/motion/AnimatedNumber'
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Wallet, Landmark, CreditCard, Plus, Loader2, Pencil, Users, ReceiptText, Search, X, ChevronDown, Layers } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -21,6 +21,9 @@ import { useSavingsVaults } from '../hooks/useSavingsVaults'
 import type { LoanTerms } from '../lib/loanTerms'
 import { usePageOwnerId, usePageSnapshot } from '../lib/pageData'
 import '../styles/accounts.css'
+
+/** Lets accounts.css shrink only the amounts that are too long for their space. */
+const amountFit = (value: number) => ({ '--amount-chars': formatINR(value).length }) as CSSProperties
 
 interface Account extends LoanTerms {
   id: string
@@ -156,8 +159,8 @@ export default function Accounts() {
       <div className="accounts-card-identity"><h3 id={`account-title-${account.id}`}><Link to={`/accounts/${account.id}`} title={account.name}>{account.name}</Link></h3>{metadata && <p className="accounts-card-metadata" title={metadata}>{metadata}</p>}</div>
       <div className="accounts-joint-slot">{(accountJoint(account) || accountInvitePending(account)) && <span className={`accounts-joint-badge${accountInvitePending(account) ? ' is-pending' : ''}`} title={accountJointLabel(account)}><Users aria-hidden="true" />{accountJointLabel(account)}</span>}</div>
       <div className={`accounts-card-values${kind !== 'credit' ? ' accounts-card-values--single' : ''}`}>
-        <div><span className="accounts-value-label">{kind === 'linked' ? 'This card outstanding' : credit ? 'Outstanding' : 'Balance'}</span><strong className={`accounts-money ${credit || Number(account.balance) < 0 ? 'is-negative' : 'is-positive'}`}><AnimatedNumber value={credit ? outstanding : Number(account.balance)} format={formatINR} /></strong></div>
-        {kind === 'credit' && <div><span className="accounts-value-label">Available credit</span><strong className={`accounts-money ${available < 0 ? 'is-negative' : 'is-positive'}`}><AnimatedNumber value={available} format={formatINR} /></strong></div>}
+        <div><span className="accounts-value-label">{kind === 'linked' ? 'This card outstanding' : credit ? 'Outstanding' : 'Balance'}</span><strong className={`accounts-money ${credit || Number(account.balance) < 0 ? 'is-negative' : 'is-positive'}`} style={amountFit(credit ? outstanding : Number(account.balance))}><AnimatedNumber value={credit ? outstanding : Number(account.balance)} format={formatINR} /></strong></div>
+        {kind === 'credit' && <div><span className="accounts-value-label">Available credit</span><strong className={`accounts-money ${available < 0 ? 'is-negative' : 'is-positive'}`} style={amountFit(available)}><AnimatedNumber value={available} format={formatINR} /></strong></div>}
       </div>
       {kind === 'credit' && <><div className="accounts-warning-slot">{available < 0 && <span className="accounts-warning-badge">Over limit</span>}</div>{utilizationBar(Number(account.credit_limit || 0), utilization, available)}</>}
       <div className="accounts-card-footer">{flags.account_health ? <AccountHealthControls accountId={account.id} accountType={account.type} balance={Number(account.balance)} setting={healthSettings[account.id]} onSaved={() => void fetchAccounts()} leadingAction={feeAction} /> : <div className="accounts-card-actions">{feeAction}</div>}</div>
@@ -176,7 +179,7 @@ export default function Accounts() {
       {(!filtering || visibleStandaloneCredit.length > 0 || pools.length > 0) && <section aria-labelledby="accounts-credit-title"><header className="accounts-section-heading"><div><h2 id="accounts-credit-title">Credit & Pay Later</h2><p>Individual balances and shared credit pools.</p></div><strong className="accounts-section-total is-negative" title="Total across all credit and Pay Later accounts, including accounts hidden by filters"><AnimatedNumber value={-totalDebt} format={formatINR} /></strong></header>
         {!!visibleStandaloneCredit.length && <div className="accounts-card-grid accounts-card-grid--credit">{visibleStandaloneCredit.map(account => renderCard(account, 'credit'))}</div>}
         <div className="accounts-pools">{pools.map(pool => <article key={pool.id} className="surface-panel accounts-credit-pool" aria-labelledby={`pool-title-${pool.id}`} data-credit-pool={pool.id}><header className="accounts-pool-header"><span className="accounts-card-icon"><Layers aria-hidden="true" /></span><div><span className="accounts-value-label">Shared credit pool</span><h3 id={`pool-title-${pool.id}`}>{pool.name}</h3></div><span className="accounts-type-badge">{pool.allMembers.length} {pool.allMembers.length === 1 ? 'card' : 'cards'}</span></header>
-          <dl className="accounts-pool-metrics"><div><dt>Combined limit</dt><dd><AnimatedNumber value={pool.limit} format={formatINR} /></dd></div><div><dt>Pool outstanding</dt><dd className="is-negative"><AnimatedNumber value={pool.used} format={formatINR} /></dd></div><div className="accounts-shared-available"><dt>Shared available {pool.available < 0 && <span className="accounts-warning-badge">Over limit</span>}</dt><dd className={pool.available < 0 ? 'is-negative' : 'is-positive'}><AnimatedNumber value={pool.available} format={formatINR} /></dd></div></dl>
+          <dl className="accounts-pool-metrics"><div><dt>Combined limit</dt><dd style={amountFit(pool.limit)}><AnimatedNumber value={pool.limit} format={formatINR} /></dd></div><div><dt>Pool outstanding</dt><dd className="is-negative" style={amountFit(pool.used)}><AnimatedNumber value={pool.used} format={formatINR} /></dd></div><div className="accounts-shared-available"><dt>Shared available {pool.available < 0 && <span className="accounts-warning-badge">Over limit</span>}</dt><dd className={pool.available < 0 ? 'is-negative' : 'is-positive'} style={amountFit(pool.available)}><AnimatedNumber value={pool.available} format={formatINR} /></dd></div></dl>
           {utilizationBar(pool.limit, pool.utilization, pool.available, true)}
           <div className="accounts-pool-members-heading"><h4>Linked cards</h4>{pool.shown.length !== pool.allMembers.length && <p>{pool.shown.length} of {pool.allMembers.length} shown · pool totals include all linked cards</p>}</div><div className="accounts-card-grid accounts-card-grid--linked">{pool.shown.map(account => renderCard(account, 'linked'))}</div>
         </article>)}</div>

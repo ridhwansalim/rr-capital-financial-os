@@ -111,16 +111,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     const contrastUnder = (element: HTMLElement, points: readonly (readonly [number, number])[], occluders: HTMLElement[] = [element]) => {
       const bounds = element.getBoundingClientRect()
       if (bounds.width < 1 || bounds.height < 1) return null
-      const uniqueOccluders = [...new Set(occluders)]
-      const previousPointerEvents = uniqueOccluders.map(occluder => occluder.style.pointerEvents)
-      uniqueOccluders.forEach(occluder => { occluder.style.pointerEvents = 'none' })
       const samples = points.map(([x, y]) => {
         const stack = document.elementsFromPoint(
           Math.max(0, Math.min(window.innerWidth - 1, bounds.left + bounds.width * x)),
           Math.max(0, Math.min(window.innerHeight - 1, bounds.top + bounds.height * y))
         )
         for (const candidate of stack) {
-          if (element.contains(candidate)) continue
+          // Skip covering controls here; toggling their pointer-events would restyle the page for every sample.
+          if (occluders.some(occluder => occluder.contains(candidate))) continue
           for (let node: Element | null = candidate; node; node = node.parentElement) {
             const sampled = readBackground(getComputedStyle(node).backgroundColor)
             if (sampled !== null) return sampled
@@ -128,7 +126,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         }
         return readBackground(getComputedStyle(document.body).backgroundColor) ?? 0.5
       })
-      uniqueOccluders.forEach((occluder, index) => { occluder.style.pointerEvents = previousPointerEvents[index] })
       return samples.reduce((sum, sample) => sum + sample, 0) / samples.length
     }
     const contrastScheduler = createContrastScheduler(() => {

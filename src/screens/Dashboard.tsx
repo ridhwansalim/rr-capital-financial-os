@@ -210,11 +210,8 @@ function EditorialBoard(p: any) {
       return luminance(channels[0], channels[1], channels[2])
     })
     const colorAt = (nav: HTMLElement, x: number, y: number) => {
-      const previousPointerEvents = nav.style.pointerEvents
-      nav.style.pointerEvents = 'none'
-      const stack = document.elementsFromPoint(x, y)
-      nav.style.pointerEvents = previousPointerEvents
-      for (const element of stack) {
+      // Skip the bar in the hit list; toggling its pointer-events would restyle the page for every sample.
+      for (const element of document.elementsFromPoint(x, y)) {
         if (nav.contains(element)) continue
         for (let node: Element | null = element; node; node = node.parentElement) {
           const background = getComputedStyle(node).backgroundColor

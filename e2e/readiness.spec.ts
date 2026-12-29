@@ -1999,7 +1999,7 @@ for(const theme of ['light','dark'] as const) test(`accounts polish: aligned car
   await expect(pool.locator('.accounts-shared-available dd .rr-motion-sr-only')).toHaveText(formatINR(45000))
   await expect(pool.locator('.accounts-card')).toHaveCount(2)
   await expect(pool.locator('.accounts-card').getByText('Available credit',{exact:true})).toHaveCount(0)
-  for(const size of [{width:1440,height:900},{width:1024,height:768},{width:390,height:852},{width:320,height:568}]){
+  for(const size of [{width:1440,height:900},{width:1024,height:768},{width:768,height:1024},{width:390,height:852},{width:320,height:568}]){
     await page.setViewportSize(size)
     const geometry=await page.evaluate(()=>{
       const cards=[...document.querySelectorAll<HTMLElement>('.accounts-card-grid--liquid > .accounts-card')]
@@ -3819,6 +3819,7 @@ test('all application pages render from synthetic data on desktop and mobile wit
       await expect(page.locator('main').first()).toBeVisible()
       await expect(page.getByRole('heading', { name: item.title, exact: true }).first()).toBeVisible()
       if (item.path === '/') {
+        await expect(page.locator('.dashboard-accounts-card .ed-account').first()).toBeVisible()
         const geometry = await page.evaluate(() => {
           const netWorth = document.querySelector('.ed-networth')!.getBoundingClientRect()
           const commitments = document.querySelector('.ed-commitments')!.getBoundingClientRect()
@@ -4826,7 +4827,8 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(modal.getByLabel('Bank / issuer')).toBeVisible()
       await modal.getByLabel('Last 4 digits').fill('12ab')
       await expect(modal.getByLabel('Last 4 digits')).toHaveValue('12')
-      await modal.getByLabel('Last 4 digits').fill('1234')
+      // A pasted number keeps its digits even when it is longer than the box.
+      await modal.getByLabel('Last 4 digits').fill('XXXX 1234')
       await expect(modal.getByLabel('Last 4 digits')).toHaveValue('1234')
       await expect.poll(()=>modal.evaluate(el=>{const form=el.querySelector('form')!;return form.scrollWidth-form.clientWidth}),{timeout:1500}).toBeLessThanOrEqual(1)
       await expect.poll(()=>modal.evaluate(el=>el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length),{timeout:2500}).toBe(0)
@@ -5141,8 +5143,8 @@ for(const theme of ['light','dark'] as const) for(const width of [1366,390,320])
  await page.goto('/accounts');await page.locator(width>=768?'.app-desktop-fab':'.app-mobile-fab').click()
  await page.getByRole('button',{name:width>=768?'Debt / IOU':'Add Debt / IOU',exact:true}).click()
  const modal=page.getByRole('dialog',{name:'Track P2P Debt',exact:true}),account=modal.getByLabel('Debt account',{exact:true})
- await expect(account.locator('option').nth(1)).toBeAttached()
- const first=account.locator('option').nth(1),value=await first.getAttribute('value'),label=await first.innerText()
+ const first=account.locator('optgroup option').first();await expect(first).toBeAttached()
+ const value=await first.getAttribute('value'),label=await first.innerText()
  const field=account.locator('..'),display=field.locator('.rr-select-display')
  await expect(field).toHaveClass(/rr-select/);await expect(field.locator('.debt-account-icon')).toHaveCount(0)
  await expect(display).toContainText('Choose an account')
@@ -5274,7 +5276,8 @@ for(const theme of ['light','dark'] as const) for(const width of [1366,390]) tes
  const {evidence}=await installVaultTransferFixtures(page,theme)
  await page.goto('/accounts');await page.locator(width>=768?'.app-desktop-fab':'.app-mobile-fab').click();await page.getByRole('button',{name:width>=768?'Debt / IOU':'Add Debt / IOU',exact:true}).click()
  const modal=page.getByRole('dialog',{name:'Track P2P Debt',exact:true}),amount=modal.getByLabel('Amount',{exact:true}),description=modal.locator('#debt-description'),account=modal.getByLabel('Debt account',{exact:true})
- await expect(account.locator('option').nth(1)).toBeAttached();await amount.fill('25000');await description.fill('Preserved direction draft');await account.selectOption({index:1});const chosen=await account.inputValue(),date=await modal.locator('#debt-occurrence-date').inputValue()
+ await expect(account.locator('optgroup option').first()).toBeAttached();await amount.fill('25000');await description.fill('Preserved direction draft');await account.selectOption({index:1});const chosen=await account.inputValue(),date=await modal.locator('#debt-occurrence-date').inputValue()
+ await expect(account.locator('..').locator('.fm-change-text-visible')).toHaveText(await account.locator('option:checked').innerText()) // the chosen name starts its own reveal late
  await amount.evaluate(el=>(el as any).__sameDraftNode=true);await expect.poll(()=>account.locator('..').evaluate(el=>el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length)).toBe(0);await description.focus()
  const original=await description.boundingBox()
  const motion=await modal.locator('[data-glass-key="borrowed"]').evaluate(async el=>{(el as HTMLElement).click();await new Promise(requestAnimationFrame);const panel=el.closest('[role="dialog"]')!;return {fields:panel.querySelector('[data-fm-motion="debt-person"]')!.getAnimations().length,amount:panel.querySelector('#debt-amount')!.getAnimations().length,outText:panel.querySelector('label[for=\"debt-person\"] .fm-change-text-visible')!.textContent,outDuration:panel.querySelector('label[for=\"debt-person\"] .fm-change-text-visible')!.getAnimations()[0]?.effect?.getTiming().duration}})
@@ -5284,8 +5287,7 @@ for(const theme of ['light','dark'] as const) for(const width of [1366,390]) tes
  const reveal=await leaf.evaluate(el=>{const a=el.getAnimations()[0];return {duration:a?.effect?.getTiming().duration,frames:(a?.effect as KeyframeEffect)?.getKeyframes()}})
  expect(reveal.duration).toBe(600);expect(reveal.frames?.[0].clipPath).toBe('inset(0px 100% 0px 0px)')
  expect(await modal.locator('#debt-person').evaluate(el=>el.getAnimations().length)).toBe(0)
- // Scripted motion only: CSS colour transitions on the control are not movement.
- expect(await account.locator('..').evaluate(el=>el.getAnimations({subtree:true}).filter(a=>!(a instanceof CSSTransition)).length)).toBe(0)
+ expect(await account.locator('..').evaluate(el=>el.getAnimations({subtree:true}).length)).toBe(0)
 
  for(const mode of ['lent','borrowed','lent','borrowed']){await modal.locator(`[data-glass-key="${mode}"]`).click();await expect(modal.locator(`[data-glass-key="${mode}"]`)).toHaveClass(/is-active/);await expect(amount).toHaveValue('25000');await expect(description).toHaveValue('Preserved direction draft');await expect(account).toHaveValue(chosen);await expect(modal.locator('#debt-occurrence-date')).toHaveValue(date);expect(await amount.evaluate(el=>(el as any).__sameDraftNode)).toBe(true)}
  await expect(modal.locator('label[for="debt-account"] .fm-change-text-visible')).toHaveText('Deposited to')

@@ -53,6 +53,9 @@
 .accounts-card-values > div { min-width: 0; }
 .accounts-value-label { display: block; color: var(--muted); font-size: 10px; line-height: 1.5; letter-spacing: .025em; }
 .accounts-money { display: block; max-width: 100%; margin-top: 2px; font-size: clamp(1rem, 6.8cqi, 1.45rem); font-weight: 750; line-height: 1.35; letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Long amounts shrink to their own space; about .62em per character covers wide device fonts. */
+.accounts-money, .accounts-pool-metrics dd { container-type: inline-size; }
+.accounts-money .rr-motion-number, .accounts-pool-metrics dd .rr-motion-number { font-size: min(1em, calc(100cqi / (var(--amount-chars, 1) * .62))); }
 .accounts-card-values--single .accounts-money { font-size: clamp(1.15rem, 7.6cqi, 1.55rem); }
 .accounts-card-footer { margin-top: auto; padding-top: 10px; }
 .accounts-card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
