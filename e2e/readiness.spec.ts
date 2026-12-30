@@ -6261,3 +6261,32 @@ test('speed: page-wide color fades run only while the theme changes',async({page
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
   await expect.poll(fade).toBe('0s')
 })
+
+test('speed: reduced motion applies size changes at once',async({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await installSyntheticBackend(page)
+  await page.goto('/accounts')
+  const heading=page.getByRole('heading',{name:'Accounts',exact:true}).first()
+  await expect(heading).toBeVisible()
+  const resized=await heading.evaluate(element=>{
+    const before=getComputedStyle(element).fontSize
+    element.style.fontSize='11px'
+    return {before,after:getComputedStyle(element).fontSize}
+  })
+  expect(resized.before).not.toBe('11px')
+  expect(resized.after,'reduced motion must not delay size changes').toBe('11px')
+})
+
+test('speed: phones blur only the floating header, bottom bar and add button',async({page})=>{
+  await installSyntheticBackend(page)
+  await page.setViewportSize({width:390,height:844})
+  for(const path of ['/','/ledger','/reports','/calendar','/accounts']){
+    await page.goto(path)
+    await expect(page.locator('.app-mobile-nav')).toBeVisible()
+    await expect(page.locator('main h1, main h2').first()).toBeVisible()
+    const blurred=await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(element=>element.getBoundingClientRect().width>0&&[null,'::before','::after'].some(part=>getComputedStyle(element,part).backdropFilter!=='none')).map(element=>String(element.getAttribute('class'))))
+    const extra=blurred.filter(name=>!/app-mobile-context|app-mobile-nav|app-mobile-fab/.test(name))
+    expect(extra,path).toEqual([])
+    expect(blurred.some(name=>name.includes('app-mobile-nav')),path).toBe(true)
+  }
+})

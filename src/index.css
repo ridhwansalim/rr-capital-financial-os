@@ -87,12 +87,15 @@ body { margin: 0; min-width: 320px; background: var(--canvas); color: var(--ink)
 /* Keep theme-driven color changes in sync throughout the app. Component rules
    with their own motion transitions retain those transforms and timings.
    ThemeProvider sets data-theme-fading only while the theme changes: left on, every nested
-   element restarts its own fade of an inherited color, which restyled the page on each scroll frame. */
+   element restarts its own fade of an inherited color, which restyled the page on each scroll frame.
+   The property list stays on every element so the reduced-motion duration below never applies to sizes. */
+*, *::before, *::after {
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
 :where(html[data-theme-fading]) *, :where(html[data-theme-fading]) *::before, :where(html[data-theme-fading]) *::after,
 :where(a, button, input, select, textarea, summary, [role="button"], [role="option"], [role="tab"]) {
-  transition-property: background-color, border-color, color, fill, stroke, box-shadow;
   transition-duration: 320ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 html, body, #root, .app-shell { transition: background-color 320ms cubic-bezier(0.22, 1, 0.36, 1), color 320ms cubic-bezier(0.22, 1, 0.36, 1); }
 @supports (view-transition-name: root) {
@@ -2230,4 +2233,19 @@ html[data-theme="dark"] .app-glass-fab {
   .dashboard-editorial .dashboard-ledger-layout .dashboard-cash-flow-body { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
   .dashboard-editorial .dashboard-cash-flow-body > :is(a, .rr-compact-flow) { flex-shrink: 0; }
   .dashboard-editorial .dashboard-cash-flow-body > .space-y-2 { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: auto; }
+}
+
+/* Phones redraw every backdrop blur on every scrolled frame. Keep the glass that floats over content
+   (header, bottom bar, add button) and drop it where the surface behind is already flat or blurred. */
+@media (max-width: 767px) {
+  .app-mobile-context .app-header-icon,
+  .workspace-shell .dashboard-selection-nav,
+  .workspace-shell .dashboard-selection-group::after,
+  main .liquid-switcher:not(.app-mobile-nav),
+  main .rr-visual-card,
+  main .surface-panel {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    isolation: isolate;
+  }
 }
