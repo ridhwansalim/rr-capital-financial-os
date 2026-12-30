@@ -128,7 +128,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       })
       return samples.reduce((sum, sample) => sum + sample, 0) / samples.length
     }
+    const phone = window.matchMedia('(max-width: 767px)')
     const contrastScheduler = createContrastScheduler(() => {
+        if (phone.matches) {
+          // The phone bar is solid (index.css), so its ink depends only on the theme, not on what scrolls behind it.
+          const ink = document.documentElement.dataset.theme === 'dark' ? 'light-ink' : 'dark-ink'
+          setMobileNavContrast(ink)
+          setFabContrast(ink)
+          return
+        }
         const navLuminance = contrastUnder(nav, [[0.12, 0.5], [0.32, 0.5], [0.68, 0.5], [0.88, 0.5]])
         if (navLuminance !== null) setMobileNavContrast(navLuminance < 0.48 ? 'light-ink' : 'dark-ink')
         for (const fab of [mobileFabRef.current, desktopFabRef.current]) {

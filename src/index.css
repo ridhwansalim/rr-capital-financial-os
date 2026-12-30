@@ -2235,17 +2235,24 @@ html[data-theme="dark"] .app-glass-fab {
   .dashboard-editorial .dashboard-cash-flow-body > .space-y-2 { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: auto; }
 }
 
-/* Phones redraw every backdrop blur on every scrolled frame. Keep the glass that floats over content
-   (header, bottom bar, add button) and drop it where the surface behind is already flat or blurred. */
+/* Phones redraw every backdrop blur on every scrolled frame, which misses the 8.3 ms a 120 Hz screen allows.
+   The header and bottom bar are solid here instead, and Layout.tsx picks its ink from the theme. */
 @media (max-width: 767px) {
+  .app-mobile-context.workspace-mobile-header { background: var(--canvas); }
+  .app-mobile-nav.liquid-switcher { background-color: color-mix(in srgb, var(--canvas) 90%, var(--c-glass)); }
+  .app-mobile-context,
+  .app-mobile-nav.liquid-switcher,
+  .app-mobile-fab.app-glass-fab,
   .app-mobile-context .app-header-icon,
   .workspace-shell .dashboard-selection-nav,
   .workspace-shell .dashboard-selection-group::after,
-  main .liquid-switcher:not(.app-mobile-nav),
+  main .liquid-switcher,
   main .rr-visual-card,
   main .surface-panel {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
+  }
+  main :is(.liquid-switcher, .rr-visual-card, .surface-panel) {
     isolation: isolate;
   }
 }

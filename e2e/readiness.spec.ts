@@ -6277,16 +6277,29 @@ test('speed: reduced motion applies size changes at once',async({page})=>{
   expect(resized.after,'reduced motion must not delay size changes').toBe('11px')
 })
 
-test('speed: phones blur only the floating header, bottom bar and add button',async({page})=>{
-  await installSyntheticBackend(page)
+test('speed: phones draw no glass blur and the solid bottom bar stays readable',async({page})=>{
+  test.setTimeout(60_000)
+  await installSyntheticBackend(page,'light')
   await page.setViewportSize({width:390,height:844})
+  const nav=page.locator('.app-mobile-nav')
   for(const path of ['/','/ledger','/reports','/calendar','/accounts']){
     await page.goto(path)
-    await expect(page.locator('.app-mobile-nav')).toBeVisible()
+    await expect(nav).toBeVisible()
     await expect(page.locator('main h1, main h2').first()).toBeVisible()
     const blurred=await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(element=>element.getBoundingClientRect().width>0&&[null,'::before','::after'].some(part=>getComputedStyle(element,part).backdropFilter!=='none')).map(element=>String(element.getAttribute('class'))))
-    const extra=blurred.filter(name=>!/app-mobile-context|app-mobile-nav|app-mobile-fab/.test(name))
-    expect(extra,path).toEqual([])
-    expect(blurred.some(name=>name.includes('app-mobile-nav')),path).toBe(true)
+    expect(blurred,path).toEqual([])
+  }
+  for(const [theme,ink] of [['light','dark-ink'],['dark','light-ink']] as const){
+    if(theme==='dark') await page.evaluate(()=>window.dispatchEvent(new Event('rr:profile-reset')))
+    await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
+    await expect(nav).toHaveAttribute('data-contrast',ink)
+    await expect(page.locator('.app-mobile-fab')).toHaveAttribute('data-contrast',ink)
+    // A solid bar hides whatever scrolls behind it, so the theme's ink is always the right one.
+    await expect.poll(()=>nav.evaluate(element=>{
+      const canvas=document.createElement('canvas').getContext('2d',{willReadFrequently:true})!
+      canvas.fillStyle=getComputedStyle(element).backgroundColor;canvas.fillRect(0,0,1,1)
+      const [red,green,blue,alpha]=canvas.getImageData(0,0,1,1).data
+      return alpha===255?((red+green+blue)/3>127?'light':'dark'):'see-through'
+    })).toBe(theme)
   }
 })
