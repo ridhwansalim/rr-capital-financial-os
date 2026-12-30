@@ -1,13 +1,13 @@
 {
-  "version": "2026.12.06",
-  "buildNumber": 20261206,
+  "version": "2026.12.31",
+  "buildNumber": 20261231,
   "downloadUrl": "https://financial-os-orcin-ten.vercel.app/android/RR-Capital.apk",
-  "releaseNotes": "Bug fixes and performance improvements",
+  "releaseNotes": "Faster screens and smoother scrolling on phones, and long reports now open 50 entries at a time",
   "minSupportedVersion": "2026.01.01",
   "packageId": "com.rrcapital.finance",
-  "versionName": "2026.12.6",
-  "versionCode": 20261206,
+  "versionName": "2026.12.31",
+  "versionCode": 20261231,
   "apkUrl": "https://financial-os-orcin-ten.vercel.app/android/RR-Capital.apk",
-  "sha256": "10c37d316f27988c00c0adcf8e6d22f1c505f65ec538f0b858c04fbcc5e35346",
-  "releasedAt": "2026-12-05T17:27:44.799Z"
+  "sha256": "30eb50447411aa53d585df4dbb2db549e328e152694d931d5558ba5723f2a783",
+  "releasedAt": "2026-12-30T01:22:35.371Z"
 }
