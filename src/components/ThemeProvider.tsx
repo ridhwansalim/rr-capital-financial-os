@@ -22,6 +22,14 @@ function applyThemeToDocument(mode: ThemeMode) {
   document.getElementById('root')?.style.setProperty('background-color', canvas)
 }
 
+let themeFadeTimer = 0
+/** index.css fades every element's colors only while this marker is set. */
+function markThemeFade() {
+  document.documentElement.dataset.themeFading = ''
+  window.clearTimeout(themeFadeTimer)
+  themeFadeTimer = window.setTimeout(() => { delete document.documentElement.dataset.themeFading }, 400)
+}
+
 interface ThemeContextType {
   themeMode: ThemeMode
   setTheme: (mode: ThemeMode, options?: ThemeRevealOptions) => void
@@ -45,6 +53,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     requestedMode.current = mode
     try { localStorage.setItem('rr_theme_mode', mode) } catch { /* The current session can still switch themes. */ }
     const apply = () => {
+      markThemeFade()
       applyThemeToDocument(mode)
       if (options?.origin) flushSync(() => setThemeMode(mode))
       else setThemeMode(mode)

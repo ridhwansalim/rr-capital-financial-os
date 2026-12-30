@@ -1,10 +1,25 @@
 const FINANCIAL_TIME_ZONE = 'Asia/Kolkata'
 
+// Building a formatter costs far more than using one, and lists format hundreds of dates per render.
+const displayFormatters = new Map<string, Intl.DateTimeFormat>()
+const inputFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: FINANCIAL_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+})
+
 export function formatIndiaDate(value: string | Date, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }): string {
   const dateOnly = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   const instant = value instanceof Date ? value : new Date(dateOnly ? `${value}T12:00:00+05:30` : value)
   if (!Number.isFinite(instant.getTime())) return ''
-  return new Intl.DateTimeFormat('en-IN', { ...options, timeZone: FINANCIAL_TIME_ZONE }).format(instant)
+  const key = JSON.stringify(options)
+  let formatter = displayFormatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-IN', { ...options, timeZone: FINANCIAL_TIME_ZONE })
+    displayFormatters.set(key, formatter)
+  }
+  return formatter.format(instant)
 }
 
 export function formatIndiaDateTime(value: string | Date): string {
@@ -16,12 +31,7 @@ export function formatIndiaDateInputValue(value: string | Date): string {
 }
 
 export function toIndiaDateInputValue(value: Date = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: FINANCIAL_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).formatToParts(value)
+  const parts = inputFormatter.formatToParts(value)
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value || ''
   return `${part('year')}-${part('month')}-${part('day')}`
 }

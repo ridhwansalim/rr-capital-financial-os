@@ -3,6 +3,7 @@ import {canSettleDebt,owedToViewer} from '../lib/personDebts'
 import AppSelect from '../components/ui/AppSelect'
 import AnimatedNumber from '../components/motion/AnimatedNumber'
 import { useCallback, useEffect, useState } from 'react'
+import { formatIndianNumber } from '../lib/formatCurrency'
 import { Link } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import { Users, ArrowUpRight, ChevronDown, ChevronUp, Loader2, MoreHorizontal, Plus, Wallet } from 'lucide-react'
@@ -127,7 +128,7 @@ export default function Debts() {
         : <div className="people-debt-grid">{filteredDebts.map(contact=>{
           const isExpanded=Boolean(expanded[contact.key]),[personKind,personId]=contact.key.split(':')
           const lent=contact.transactions.filter(e=>e.type==='lent').reduce((sum,e)=>sum+e.amount,0),borrowed=contact.transactions.filter(e=>e.type==='borrowed').reduce((sum,e)=>sum+e.amount,0)
-          const money=(value:number)=>`\u20B9${value.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}`
+          const money=(value:number)=>`\u20B9${formatIndianNumber(value)}`
           return <article key={contact.key} className="surface-panel people-debt-card">
             <div className="people-debt-heading"><span className="people-debt-avatar" aria-hidden="true">{contact.counterpartyName.trim().charAt(0)}</span><div><h2>{contact.counterpartyName}</h2><p>{contact.transactions.length} outstanding {contact.transactions.length===1?'entry':'entries'}</p></div>{(()=>{const payable=contact.transactions.filter(e=>e.type==='lent'&&e.isPayable);return <div className="relative ml-auto"><button type="button" aria-label={`Actions for ${contact.counterpartyName}`} aria-haspopup="menu" aria-expanded={personMenu===contact.key} onClick={()=>setPersonMenu(current=>current===contact.key?null:contact.key)} className="rounded-full p-1.5 text-[var(--muted)] hover:bg-white/10"><MoreHorizontal size={18}/></button>{personMenu===contact.key&&<div role="menu" className="absolute right-0 top-full z-20 mt-1 min-w-44 rounded-xl border border-white/10 bg-slate-900 p-1 shadow-xl"><button type="button" role="menuitem" disabled={!payable.length} onClick={()=>{setPersonMenu(null);setRepaying({title:`Mark ${contact.counterpartyName} as paid`,items:payable.map(e=>({obligationId:e.id,personName:contact.counterpartyName,description:e.description,outstanding:e.amount,payable:true}))})}} className="block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-200 hover:bg-white/10 disabled:opacity-40">Mark as paid{!payable.length?' (nothing due)':''}</button></div>}</div>})()}</div>
             <div className="people-debt-net"><span>{contact.netBalance===0?'Balanced net':contact.netBalance>0?'Net owed to you':'Net you owe'}</span><strong><AnimatedNumber value={Math.abs(contact.netBalance)} format={money}/></strong></div>

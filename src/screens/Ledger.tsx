@@ -1,7 +1,7 @@
 import { loadTransactionReferences } from '../lib/transactionReferenceData'
 import { savedReferencePerson } from '../lib/transactionReferences'
 import AnimatedNumber from '../components/motion/AnimatedNumber'
-import { formatINR } from '../lib/formatCurrency'
+import { formatINR, formatIndianNumber } from '../lib/formatCurrency'
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { ArrowRightLeft, Search, Loader2, User, Wallet, ArrowDownRight, ArrowUpRight, X, Pencil, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -281,7 +281,7 @@ export default function Ledger() {
       ) : (
         <div className="space-y-3">
           {visibleTransactions.map((tx) => (
-            <div key={tx.id} className="p-4 bg-white/5 border border-white/10 rounded-2xl hover:bg-white/10 transition-colors backdrop-blur-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div key={tx.id} className="p-4 bg-white/5 border border-white/10 rounded-2xl hover:bg-white/10 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               
               <div className="flex items-start sm:items-center space-x-4">
                 <div className={`p-3 rounded-xl flex-shrink-0 ${
@@ -323,7 +323,7 @@ export default function Ledger() {
 
               <div className="flex items-center sm:justify-end text-xl font-black ml-12 sm:ml-0">
                 <span className={tx.type === 'income' ? 'text-emerald-400' : tx.type === 'expense' ? 'text-rose-400' : 'text-slate-300'}>
-                  {tx.type === 'expense' ? '-' : tx.type === 'income' ? '+' : ''}₹{<AnimatedNumber value={Number(tx.amount)} format={(_motionAmount) => _motionAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} />}
+                  {tx.type === 'expense' ? '-' : tx.type === 'income' ? '+' : ''}₹{<AnimatedNumber value={Number(tx.amount)} format={(_motionAmount) => formatIndianNumber(_motionAmount, 2, 3)} />}
                 </span>
               </div>
               

@@ -392,7 +392,7 @@ export default function Calendar() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           
-          <div className="lg:col-span-2 bg-white/5 border border-white/10 rounded-2xl sm:rounded-3xl p-3 sm:p-6 backdrop-blur-md">
+          <div className="lg:col-span-2 bg-white/5 border border-white/10 rounded-2xl sm:rounded-3xl p-3 sm:p-6 isolate">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-lg sm:text-2xl font-bold text-slate-200">{monthName} {year}</h2>
               <div className="flex space-x-2">

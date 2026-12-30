@@ -85,8 +85,11 @@ html[data-theme="dark"] {
 html, body, #root { min-height: 100%; }
 body { margin: 0; min-width: 320px; background: var(--canvas); color: var(--ink); font-family: var(--font-body); }
 /* Keep theme-driven color changes in sync throughout the app. Component rules
-   with their own motion transitions retain those transforms and timings. */
-*, *::before, *::after {
+   with their own motion transitions retain those transforms and timings.
+   ThemeProvider sets data-theme-fading only while the theme changes: left on, every nested
+   element restarts its own fade of an inherited color, which restyled the page on each scroll frame. */
+:where(html[data-theme-fading]) *, :where(html[data-theme-fading]) *::before, :where(html[data-theme-fading]) *::after,
+:where(a, button, input, select, textarea, summary, [role="button"], [role="option"], [role="tab"]) {
   transition-property: background-color, border-color, color, fill, stroke, box-shadow;
   transition-duration: 320ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
@@ -1082,7 +1085,7 @@ html[data-theme="light"] .app-financial-entry-modal input[type="date"] { color-s
 .ed-networth { background: #1c2523; color: #f8f5ed; }
 .ed-networth.dashboard-bank-snapshot { padding: 1.1rem; }
 .ed-commitments { background: var(--surface-soft); color: var(--ink); }
-.dashboard-executive { border-color: rgb(255 255 255 / .1); border-radius: 22px; background: #1c2523 !important; color: #f8f5ed; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.dashboard-executive { border-color: rgb(255 255 255 / .1); border-radius: 22px; background: #1c2523 !important; color: #f8f5ed; }
 .dashboard-executive .ed-kicker { color: #c1c8c2; }
 .dashboard-executive .ed-icon-button { border-color: rgb(255 255 255 / .2); }
 .dashboard-executive .ed-action { border-color: rgb(255 255 255 / .16); }
@@ -1106,7 +1109,7 @@ html[data-theme="light"] .app-financial-entry-modal input[type="date"] { color-s
 .ed-forecast { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; border-top: 1px solid var(--line); padding-top: 1.1rem; }
 .ed-forecast-next { border-left: 1px solid var(--line); padding-left: 1rem; }
 .ed-forecast-next span { font-size: 11px; opacity: .65; }
-.ed-chart { border: 1px solid var(--ed-border); border-radius: 22px; padding: 1.35rem; background: var(--ed-surface); color: var(--ed-ink); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.ed-chart { border: 1px solid var(--ed-border); border-radius: 22px; padding: 1.35rem; background: var(--ed-surface); color: var(--ed-ink); }
 .ed-link { display: inline-flex; align-items: center; gap: 3px; color: #9ccfc3; font-size: 12px; font-weight: 600; }
 .ed-metric { display: grid; gap: 5px; border-left: 2px solid rgb(255 255 255 / .16); padding-left: 10px; }
 .ed-metric span { font-size: 10px; opacity: .65; }
@@ -2029,10 +2032,9 @@ html[data-theme="dark"] .app-glass-fab {
 
 .dashboard-editorial :is(.ed-networth, .ed-commitments, .ed-chart, .dashboard-accounts-card, .dashboard-fixed-list-card) {
   border-radius: 22px;
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  isolation: isolate; /* These cards are opaque, so a backdrop blur would cost GPU time without showing. */
 }
-.dashboard-visual-suite { border-radius: 22px; backdrop-filter: blur(16px); }
+.dashboard-visual-suite { border-radius: 22px; isolation: isolate; }
 .dashboard-visual-suite.ed-chart {
   --ed-surface: var(--surface);
   --ed-ink: var(--ink);
