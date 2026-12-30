@@ -1,13 +1,13 @@
 {
-  "version": "2027.01.01",
-  "buildNumber": 20270101,
+  "version": "2027.01.02",
+  "buildNumber": 20270102,
   "downloadUrl": "https://financial-os-orcin-ten.vercel.app/android/RR-Capital.apk",
-  "releaseNotes": "Smoother scrolling on phones, and text sizes update at once when reduced motion is on",
+  "releaseNotes": "Smoother scrolling on 120 Hz phones",
   "minSupportedVersion": "2026.01.01",
   "packageId": "com.rrcapital.finance",
-  "versionName": "2027.1.1",
-  "versionCode": 20270101,
+  "versionName": "2027.1.2",
+  "versionCode": 20270102,
   "apkUrl": "https://financial-os-orcin-ten.vercel.app/android/RR-Capital.apk",
-  "sha256": "e6dc85723f2bb1725567339074a2642bbee959140edb0c09dece0af820e1425a",
-  "releasedAt": "2026-12-30T02:12:07.049Z"
+  "sha256": "72ae2836b66c4799862472abdcaa2bdc248104da5b9b3b92c63c471bc8b8db99",
+  "releasedAt": "2026-12-30T10:08:55.186Z"
 }
